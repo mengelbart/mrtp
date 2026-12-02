@@ -100,13 +100,28 @@ func (f *ScreamInterceptorFactory) NewInterceptor(id string) (interceptor.Interc
 	defer f.lock.Unlock()
 
 	interceptor := &ScreamInterceptor{
-		NoOp:           interceptor.NoOp{},
-		id:             id,
-		logger:         slog.Default(),
-		init:           f.initRate,
-		min:            f.minRate,
-		max:            f.maxRate,
-		tx:             scream.NewTx(),
+		NoOp:   interceptor.NoOp{},
+		id:     id,
+		logger: slog.Default(),
+		init:   f.initRate,
+		min:    f.minRate,
+		max:    f.maxRate,
+		tx: scream.NewTx(
+			scream.WithCwndMin(1212),
+			scream.WithPacketPacing(true),
+			scream.WithLossBeta(0.7),
+			scream.WithInitialCwnd(10_000),
+			scream.WithPacketPacingHeadroom(1.5),
+			scream.WithMaxAdaptivePacingRateScale(1.5),
+			scream.WithBytesInFlightHeadroom(1.2),
+			scream.WithMultiplicativeIncreaseScalefactor(0.05),
+			scream.WithMaxWindowHeadroom(3.0),
+			scream.WithSharedBottleneckDetection(false),
+			scream.WithRelaxedPacing(false),
+			scream.WithCyclicPacing(false),
+			scream.WithQueueDelayTargetMin(0.06),
+			// scream.WithDetailedLog("./scream.log"), // TODO
+		),
 		txQueue:        make(chan *txPacket),
 		streams:        map[uint32]*screamStream{},
 		newStreamQueue: make(chan *newStream),
@@ -278,13 +293,15 @@ func (s *ScreamInterceptor) transmit() time.Time {
 		if !ok {
 			return now.Add(time.Second)
 		}
+		queueDelay := time.Since(pkt.ts).Seconds()
+
 		if _, err := pkt.writer.Write(&pkt.pkt.Header, pkt.pkt.Payload, pkt.attr); err != nil {
 			s.logger.Error("failed to write RTP packet", "err", err)
 			return now.Add(time.Second)
 		}
 		now = time.Now()
 		s.txMu.Lock()
-		nextTx := s.tx.AddTransmitted(now, ssrc, pkt.Size(), pkt.SequenceNumber(), pkt.pkt.Marker)
+		nextTx := s.tx.AddTransmittedWithDelay(now, ssrc, pkt.Size(), pkt.SequenceNumber(), pkt.pkt.Marker, queueDelay, pkt.pkt.Timestamp)
 		s.txMu.Unlock()
 		if nextTx > 0 {
 			return now.Add(time.Duration(nextTx * float64(time.Second)))
