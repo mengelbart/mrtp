@@ -88,7 +88,7 @@ func (d *Decoder) Write(packet mrtp.Packet[mrtp.EncodedFrame]) error {
 		return fmt.Errorf("failed to decode frame: %w", err)
 	}
 
-	slog.Info("decoder src", "length", len(decoded.Data), "pts", frame.PTS.Microseconds())
+	slog.Debug("decoder src", "length", len(decoded.Data), "pts", frame.PTS.Microseconds())
 
 	if err := d.reformat(decoded); err != nil {
 		return err

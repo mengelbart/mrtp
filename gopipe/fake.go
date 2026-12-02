@@ -2,8 +2,12 @@ package gopipe
 
 import (
 	"context"
+	_ "embed"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +15,9 @@ import (
 	"github.com/mengelbart/mrtp"
 	"github.com/mengelbart/mrtp/pipeline"
 )
+
+//go:embed trace_no_key.txt
+var fakeTraceData []byte
 
 // DiscardSink drops everything it is given.
 type DiscardSink[T any] struct{}
@@ -45,15 +52,21 @@ func (s *DiscardSink[T]) Close() error {
 const (
 	fakeWidth  = 1920
 	fakeHeight = 1080
-	fakeFPS    = 30
+	fakeFPS    = 50
 )
 
-// FakeSource produces frames at a constant rate whose sizes exactly match the
-// target bitrate.
+// FakeSource produces frames at the trace frame rate. Frame sizes are scaled
+// from the trace by the ratio of the target bitrate to the trace's nominal
+// bitrate, matching the fake encoder used by SCReAM.
 type FakeSource struct {
 	minTargetRateBps uint64
 	maxTargetRateBps uint64
 	targetBitrateBps atomic.Uint64
+
+	frameSizes     []float64
+	nominalBitrate float64
+	frameIndex     int
+	loadErr        error
 
 	runTime time.Duration
 	done    chan struct{}
@@ -76,8 +89,34 @@ func NewFakeSource(runTime time.Duration, minTargetRateBps, maxTargetRateBps, in
 		),
 	}
 	s.targetBitrateBps.Store(initTargetBitrateBps)
+	s.frameSizes, s.nominalBitrate, s.loadErr = loadFakeTrace(fakeFPS)
 
 	return s
+}
+
+func loadFakeTrace(frameRate float64) ([]float64, float64, error) {
+	data := fakeTraceData
+	frameSizes := make([]float64, 0)
+	var sum float64
+	for lineNumber, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		size, err := strconv.ParseFloat(line, 64)
+		if err != nil {
+			return nil, 0, fmt.Errorf("gopipe: invalid fake frame trace line %d: %w", lineNumber+1, err)
+		}
+		frameSizes = append(frameSizes, size)
+		sum += size
+	}
+	if len(frameSizes) == 0 {
+		return nil, 0, fmt.Errorf("gopipe: fake frame trace is empty")
+	}
+
+	duration := float64(len(frameSizes)) / frameRate
+	nominalBitrate := sum * 8 / duration
+	return frameSizes, nominalBitrate, nil
 }
 
 // Format implements mrtp.Source.
@@ -106,13 +145,11 @@ func (s *FakeSource) Connect(down mrtp.Sink[mrtp.EncodedFrame]) error {
 // SetTargetBitrate implements media.Sender. It sets the target bitrate to
 // bitrate bits per second.
 func (s *FakeSource) SetTargetBitrate(bitrate uint) error {
-	// reduce target rate
-	decRate := uint64(0.9 * float64(bitrate))
-	slog.Info("NEW_TARGET_MEDIA_RATE", "rate", decRate)
-
-	decRate = max(decRate, s.minTargetRateBps)
-	decRate = min(decRate, s.maxTargetRateBps)
-	s.targetBitrateBps.Store(decRate)
+	rate := uint64(bitrate)
+	rate = max(rate, s.minTargetRateBps)
+	rate = min(rate, s.maxTargetRateBps)
+	slog.Info("NEW_TARGET_MEDIA_RATE", "rate", rate)
+	s.targetBitrateBps.Store(rate)
 	return nil
 }
 
@@ -121,6 +158,9 @@ func (s *FakeSource) SetTargetBitrate(bitrate uint) error {
 func (s *FakeSource) Run(ctx context.Context) error {
 	if s.down == nil {
 		return errors.New("gopipe: fake source runs with its output wired")
+	}
+	if s.loadErr != nil {
+		return fmt.Errorf("gopipe: failed to load fake frame trace: %w", s.loadErr)
 	}
 	frameDuration := s.FrameDuration()
 	maxFrame := int(s.runTime / frameDuration)
@@ -145,7 +185,13 @@ func (s *FakeSource) Run(ctx context.Context) error {
 			}
 			frameCount++
 
-			size := int(s.targetBitrateBps.Load()) / (8 * fakeFPS)
+			traceSize := s.frameSizes[s.frameIndex]
+			targetBitrate := float64(s.targetBitrateBps.Load())
+			size := int(traceSize / s.nominalBitrate * targetBitrate)
+			s.frameIndex++
+			if s.frameIndex == len(s.frameSizes) {
+				s.frameIndex = 0
+			}
 
 			now := time.Now().UnixMicro()
 			slog.Info("generate frame", "frame", frameCount, "size", size, "rate (probably)", s.targetBitrateBps.Load(), "time last", now-lastSent)

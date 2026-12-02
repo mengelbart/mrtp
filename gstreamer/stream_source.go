@@ -112,9 +112,11 @@ func NewStreamSource(name string, opts ...StreamSourceOption) (*StreamSource, er
 		followUpElms = append(followUpElms, s.encoder, pay)
 	case mrtp.VP8:
 		settings := map[string]any{
-			"deadline":        1, // real time
-			"cpu-used":        5, // quality/speed
-			"error-resilient": 1, // better for packet loss
+			"deadline":        1,  // real time
+			"cpu-used":        16, // quality/speed
+			"error-resilient": 0,  // better for packet loss
+			"threads":         8,
+			"end-usage":       1, // constant bitrate
 		}
 		s.encoder, err = gst.NewElementWithProperties("vp8enc", settings)
 		if err != nil {

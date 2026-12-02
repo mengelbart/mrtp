@@ -226,13 +226,14 @@ func (p *paceFrames[T]) Boundary(v *T) bool {
 }
 
 func (p *paceFrames[T]) Delay(_ *T, queued int) time.Duration {
-	if queued <= 0 {
-		return 0
-	}
-	if d := p.burst / time.Duration(queued); d > 0 {
-		return d
-	}
-	return time.Microsecond
+	return 0
+	// if queued <= 0 {
+	// 	return 0
+	// }
+	// if d := p.burst / time.Duration(queued); d > 0 {
+	// 	return d
+	// }
+	// return time.Microsecond
 }
 
 var (

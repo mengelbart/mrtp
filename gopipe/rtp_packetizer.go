@@ -123,6 +123,7 @@ func (p *RTPPacketizer) Write(packet mrtp.Packet[mrtp.EncodedFrame]) error {
 			"sequence-number", pkt.SequenceNumber,
 			"unwrapped-sequence-number", p.unwrapper.Unwrap(pkt.SequenceNumber),
 			"pts", pts,
+			"ssrc", pkt.SSRC,
 		)
 
 		if err := p.down.Write(out); err != nil {

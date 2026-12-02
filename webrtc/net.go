@@ -13,6 +13,13 @@ import (
 
 const defaultRecvBufferSize = 10_000_000
 
+const (
+	ECNNotECT uint8 = 0
+	ECNECT1   uint8 = 1
+	ECNECT0   uint8 = 2
+	ECNCE     uint8 = 3
+)
+
 type NetOption func(*Net) error
 
 func SetRecvBufferSize(size int) NetOption {
@@ -30,6 +37,16 @@ func TrackECN(enabled bool) NetOption {
 	}
 }
 
+func SetECNMarking(marking uint8) NetOption {
+	return func(n *Net) error {
+		if marking > ECNCE {
+			return fmt.Errorf("invalid ECN marking: %d", marking)
+		}
+		n.ecnMarking = marking
+		return nil
+	}
+}
+
 type ecnMapKey struct {
 	SSRC           uint32
 	SequenceNumber uint16
@@ -41,6 +58,7 @@ type Net struct {
 	setRecvBufferSize bool
 	recvBufferSize    int
 	trackECN          bool
+	ecnMarking        uint8
 	ecnMap            *sync.Map
 }
 
@@ -56,6 +74,7 @@ func NewNet(opts ...NetOption) (*Net, error) {
 		interfaces:        []*transport.Interface{},
 		setRecvBufferSize: false,
 		recvBufferSize:    defaultRecvBufferSize,
+		ecnMarking:        ECNECT0,
 		ecnMap:            &encMap,
 	}
 	for _, opt := range opts {
@@ -121,7 +140,7 @@ func (n *Net) DialUDP(network string, laddr *net.UDPAddr, raddr *net.UDPAddr) (t
 			return nil, err
 		}
 	}
-	return newUDPConn(conn, n.ecnSetter())
+	return newUDPConn(conn, n.ecnSetter(), n.ecnMarking)
 }
 
 // InterfaceByIndex implements transport.Net.
@@ -174,7 +193,7 @@ func (n *Net) ListenUDP(network string, locAddr *net.UDPAddr) (transport.UDPConn
 			return nil, err
 		}
 	}
-	return newUDPConn(conn, n.ecnSetter())
+	return newUDPConn(conn, n.ecnSetter(), n.ecnMarking)
 }
 
 // ResolveIPAddr implements transport.Net.

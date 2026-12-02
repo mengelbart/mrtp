@@ -205,6 +205,7 @@ func (d *RTPDepacketizer) processPackets() error {
 			"sequence-number", pkt.SequenceNumber,
 			"unwrapped-sequence-number", d.unwrapper.Unwrap(pkt.SequenceNumber),
 			"pts", pkt.Timestamp, // should be fine to use rtp ts as pts
+			"ssrc", pkt.SSRC,
 		)
 
 		payload, err := d.depacketizer.Unmarshal(pkt.Payload)

@@ -16,7 +16,7 @@ type udpConn struct {
 	oobBuf []byte
 }
 
-func newUDPConn(conn *net.UDPConn, setECN func(ssrc uint32, sequenceNumber uint16, ecn uint8)) (*udpConn, error) {
+func newUDPConn(conn *net.UDPConn, setECN func(ssrc uint32, sequenceNumber uint16, ecn uint8), ecnMarking uint8) (*udpConn, error) {
 	rawConn, err := conn.SyscallConn()
 	if err != nil {
 		return nil, fmt.Errorf("datastream: failed to get raw connection: %w", err)
@@ -29,10 +29,10 @@ func newUDPConn(conn *net.UDPConn, setECN func(ssrc uint32, sequenceNumber uint1
 		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_RECVTCLASS, 1); err != nil {
 			slog.Warn("failed to set IPV6_RECVTCLASS", "error", err)
 		}
-		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_TOS, 0x02); err != nil {
+		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_TOS, int(ecnMarking)); err != nil {
 			slog.Warn("failed to set IP_TOS", "error", err)
 		}
-		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_TCLASS, 0x02); err != nil {
+		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_TCLASS, int(ecnMarking)); err != nil {
 			slog.Warn("failed to set IPV6_TCLASS", "error", err)
 		}
 	}); err != nil {

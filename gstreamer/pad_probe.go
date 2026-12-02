@@ -114,6 +114,7 @@ func logRTPMapping(eventName string, buffer *gst.Buffer, unwrapper *logging.Unwr
 
 	slog.Debug(eventName,
 		"rtp-timestamp", b.Timestamp,
+		"ssrc", b.SSRC,
 		"sequence-number", b.SequenceNumber,
 		"unwrapped-sequence-number", unwrapper.Unwrap(b.SequenceNumber),
 		"pts", ptsMs,
