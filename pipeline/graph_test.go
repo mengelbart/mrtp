@@ -122,8 +122,8 @@ func TestGraphWithoutTerminalWaitsForEveryDriver(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- g.Run(ctx) }()
 	select {
-	case <-done:
-		t.Fatal("Run returned while a driver was still running")
+	case err := <-done:
+		t.Fatalf("Run returned %v while a driver was still running", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	cancel()
