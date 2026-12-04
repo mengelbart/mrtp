@@ -62,8 +62,10 @@ func (s *session) addReceiver(src mrtp.Source[mrtp.RTPPacket], codec mrtp.Codec)
 	if err = sessionmedia.AddReceiver(g, src, sink); err != nil {
 		return errors.Join(err, g.Close())
 	}
+	if err = s.runner.Add(g); err != nil {
+		return err
+	}
 	s.sinks = append(s.sinks, sink)
-	s.runner.Add(g)
 	return nil
 }
 

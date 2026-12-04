@@ -47,6 +47,7 @@ type Handler struct {
 
 	lock     sync.Mutex
 	sessions map[string]*entry
+	closed   bool
 }
 
 type entry struct {
@@ -85,11 +86,13 @@ func (h *Handler) Session(id string) (Session, bool) {
 	return e.session, true
 }
 
-// Close closes all sessions.
+// Close closes all sessions. Sessions opened afterwards are closed right away
+// and answered with 503.
 func (h *Handler) Close() error {
 	h.lock.Lock()
 	sessions := h.sessions
 	h.sessions = map[string]*entry{}
+	h.closed = true
 	h.lock.Unlock()
 
 	var errs []error
@@ -101,6 +104,10 @@ func (h *Handler) Close() error {
 }
 
 func (h *Handler) handleOpen(w http.ResponseWriter, r *http.Request) {
+	if h.isClosed() {
+		http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	var request Request
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		http.Error(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
@@ -125,8 +132,18 @@ func (h *Handler) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.lock.Lock()
-	h.sessions[id] = &entry{session: session, closed: make(chan struct{})}
+	closed := h.closed
+	if !closed {
+		h.sessions[id] = &entry{session: session, closed: make(chan struct{})}
+	}
 	h.lock.Unlock()
+	if closed {
+		if err = session.Close(); err != nil {
+			h.logger.Error("failed to close session", "id", id, "error", err)
+		}
+		http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	h.logger.Info("opened session", "id", id, "protocol", request.Protocol)
 
 	response.ID = id
@@ -135,6 +152,12 @@ func (h *Handler) handleOpen(w http.ResponseWriter, r *http.Request) {
 	if err = json.NewEncoder(w).Encode(response); err != nil {
 		h.logger.Error("failed to write session response", "id", id, "error", err)
 	}
+}
+
+func (h *Handler) isClosed() bool {
+	h.lock.Lock()
+	defer h.lock.Unlock()
+	return h.closed
 }
 
 func (h *Handler) handleClose(w http.ResponseWriter, r *http.Request) {

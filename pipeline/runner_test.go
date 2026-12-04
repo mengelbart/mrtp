@@ -98,6 +98,20 @@ func TestRunnerStartsAGraphAddedWhileRunning(t *testing.T) {
 	}
 }
 
+func TestRunnerClosesAGraphAddedAfterClose(t *testing.T) {
+	r := NewRunner()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, sink := terminalGraph(t, 2)
+	if err := r.Add(g); !errors.Is(err, ErrRunnerClosed) {
+		t.Fatalf("add returned %v, want %v", err, ErrRunnerClosed)
+	}
+	if sink.closed != 1 {
+		t.Fatalf("sink was closed %v times, want 1", sink.closed)
+	}
+}
+
 // failingDriver is a driver that fails as soon as it runs.
 type failingDriver struct{ err error }
 
