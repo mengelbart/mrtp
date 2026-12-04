@@ -18,6 +18,7 @@ type Runner struct {
 	ctx     context.Context
 	pending []*Graph
 	graphs  []*Graph
+	closed  bool
 
 	// done carries the first event that ends the run.
 	done chan error
@@ -27,19 +28,28 @@ func NewRunner() *Runner {
 	return &Runner{done: make(chan error, 1)}
 }
 
-// Add takes ownership of g and runs it, or queues it until Run starts.
-func (r *Runner) Add(g *Graph) {
+// ErrRunnerClosed is returned by Add after the runner was closed.
+var ErrRunnerClosed = errors.New("pipeline: runner is closed")
+
+// Add takes ownership of g and runs it, or queues it until Run starts. After
+// Close, Add closes g instead and returns ErrRunnerClosed.
+func (r *Runner) Add(g *Graph) error {
 	if g == nil {
-		return
+		return nil
 	}
 	r.lock.Lock()
+	if r.closed {
+		r.lock.Unlock()
+		return errors.Join(ErrRunnerClosed, g.Close())
+	}
 	defer r.lock.Unlock()
 	r.graphs = append(r.graphs, g)
 	if r.ctx == nil {
 		r.pending = append(r.pending, g)
-		return
+		return nil
 	}
 	r.launch(r.ctx, g)
+	return nil
 }
 
 // Run drives every graph until one of them ends the run or ctx is cancelled.
@@ -70,12 +80,14 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// Close closes every graph the runner was given. It is safe to call after Run
-// has returned.
+// Close closes every graph the runner was given, and every graph added later.
+// It is safe to call after Run has returned.
 func (r *Runner) Close() error {
 	r.lock.Lock()
 	graphs := r.graphs
 	r.graphs = nil
+	r.pending = nil
+	r.closed = true
 	r.lock.Unlock()
 
 	var errs []error

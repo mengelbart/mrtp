@@ -346,7 +346,7 @@ Usage:
 	select {
 	case <-transport.Connected():
 	case <-setupCtx.Done():
-		return fmt.Errorf("peer connection not established within %v: %w", webrtcSetupTimeout, err)
+		return fmt.Errorf("peer connection not established within %v: %w", webrtcSetupTimeout, setupCtx.Err())
 	}
 	// TODO(ME): Remove this sleep. Without it, we seem too be sending to early
 	// and scream will build up a queue and consequently drop some packets from
