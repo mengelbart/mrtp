@@ -96,15 +96,19 @@ func (s *Source) Connect(down mrtp.Sink[mrtp.EncodedFrame]) error {
 	return nil
 }
 
-// SetTargetBitrate requests a target bitrate in bits per second, clamped to
-// the model's rate range.
-func (s *Source) SetTargetBitrate(bps int) {
-	s.driver.SetTargetBitrate(bps)
-}
-
-// RequestKeyFrame requests a keyframe. The Perfect model ignores it.
-func (s *Source) RequestKeyFrame() {
-	s.driver.RequestKeyFrame()
+// Control implements mrtp.Controllable. It handles TargetBitrate, clamped to
+// the model's rate range, and KeyFrameRequest, which the Perfect model
+// ignores.
+func (s *Source) Control(e mrtp.ControlEvent) error {
+	switch e := e.(type) {
+	case mrtp.TargetBitrate:
+		s.driver.SetTargetBitrate(e.Bps)
+	case mrtp.KeyFrameRequest:
+		s.driver.RequestKeyFrame()
+	default:
+		return mrtp.UnsupportedControl(e)
+	}
+	return nil
 }
 
 // Run implements mrtp.Driver. It ends the stream once Duration has passed.
@@ -163,4 +167,5 @@ func (w *frameWriter) WriteFrame(f syncodec.Frame) {
 var (
 	_ mrtp.Source[mrtp.EncodedFrame] = (*Source)(nil)
 	_ mrtp.Driver                    = (*Source)(nil)
+	_ mrtp.Controllable              = (*Source)(nil)
 )

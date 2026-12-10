@@ -87,12 +87,43 @@ func TestSourceFrames(t *testing.T) {
 	})
 }
 
+func TestSourceTargetBitrate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src, c := newSource(t, Perfect, time.Second,
+			syncodec.WithFramesPerSecond(8),
+			syncodec.WithRateRange(1, 1_000_000),
+			syncodec.WithInitialTargetBitrate(64_000),
+		)
+		go func() {
+			time.Sleep(time.Second / 2)
+			if err := src.Control(mrtp.TargetBitrate{Bps: 128_000}); err != nil {
+				t.Error(err)
+			}
+		}()
+		if err := src.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if first, last := len(c.frames[0].Data), len(c.frames[len(c.frames)-1].Data); first != 1000 || last != 2000 {
+			t.Errorf("first and last frame have %v and %v bytes, want 1000 and 2000", first, last)
+		}
+	})
+}
+
+func TestSourceUnsupportedControl(t *testing.T) {
+	src, _ := newSource(t, Perfect, 0)
+	if err := src.Control(nil); !errors.Is(err, mrtp.ErrUnsupportedControl) {
+		t.Errorf("Control(nil) = %v, want %v", err, mrtp.ErrUnsupportedControl)
+	}
+}
+
 func TestSourceStatisticalKeyframes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		src, c := newSource(t, Statistical, 2*time.Second, syncodec.WithSeed(1))
 		go func() {
 			time.Sleep(time.Second)
-			src.RequestKeyFrame()
+			if err := src.Control(mrtp.KeyFrameRequest{}); err != nil {
+				t.Error(err)
+			}
 		}()
 		if err := src.Run(context.Background()); err != nil {
 			t.Fatal(err)
