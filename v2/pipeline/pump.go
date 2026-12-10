@@ -45,6 +45,14 @@ func (p *Pump[T]) Connect(s mrtp.Sink[T]) error {
 	return nil
 }
 
+// Control implements mrtp.Controllable. It passes e on to the upstream.
+func (p *Pump[T]) Control(e mrtp.ControlEvent) error {
+	if c, ok := p.up.(mrtp.Controllable); ok {
+		return c.Control(e)
+	}
+	return mrtp.UnsupportedControl(e)
+}
+
 // Run implements [mrtp.Driver]. It forwards the upstream's io.EOF downstream as
 // an end of stream, and reports a downstream error back to a [Failer] upstream.
 func (p *Pump[T]) Run(ctx context.Context) error {
@@ -77,4 +85,5 @@ var (
 	_ mrtp.Consumer[int] = (*Pump[int])(nil)
 	_ mrtp.Source[int]   = (*Pump[int])(nil)
 	_ mrtp.Driver        = (*Pump[int])(nil)
+	_ mrtp.Controllable  = (*Pump[int])(nil)
 )

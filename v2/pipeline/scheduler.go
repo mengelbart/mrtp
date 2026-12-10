@@ -22,6 +22,9 @@ type Selector[T any] interface {
 // a policy. It is where priority between the flows sharing one connection
 // belongs.
 //
+// A control event from downstream goes to every input that is
+// [mrtp.Controllable].
+//
 // It keeps one packet staged per input, because a puller cannot be asked
 // whether it has one without taking it, so it holds a goroutine per input for
 // as long as it runs. The first Pull starts them and Close stops them.
@@ -83,6 +86,19 @@ func (s *Scheduler[T]) Format() mrtp.Format {
 		}
 	}
 	return format
+}
+
+// Control implements mrtp.Controllable.
+func (s *Scheduler[T]) Control(e mrtp.ControlEvent) error {
+	s.lock.Lock()
+	var ups []mrtp.Controllable
+	for _, in := range s.inputs {
+		if c, ok := in.puller.(mrtp.Controllable); ok {
+			ups = append(ups, c)
+		}
+	}
+	s.lock.Unlock()
+	return mrtp.ControlAll(ups, e)
 }
 
 // Pull implements mrtp.Puller. It reports io.EOF once every input has ended.
@@ -309,6 +325,7 @@ type selectorFunc[T any] func(ready []*T) int
 func (f selectorFunc[T]) Select(ready []*T) int { return f(ready) }
 
 var (
-	_ mrtp.Puller[int] = (*Scheduler[int])(nil)
-	_ OwnedPorts       = (*Scheduler[int])(nil)
+	_ mrtp.Puller[int]  = (*Scheduler[int])(nil)
+	_ OwnedPorts        = (*Scheduler[int])(nil)
+	_ mrtp.Controllable = (*Scheduler[int])(nil)
 )

@@ -49,6 +49,7 @@ type Queue[T any] struct {
 	format mrtp.Format
 	left   time.Time
 	signal chan struct{}
+	up     mrtp.Controllable
 }
 
 func NewQueue[T any](depth int, p Policy[T]) *Queue[T] {
@@ -114,6 +115,21 @@ func (q *Queue[T]) Fail(err error) {
 	}
 	q.lock.Unlock()
 	q.wake()
+}
+
+// LinkControl implements mrtp.ControlLinker.
+func (q *Queue[T]) LinkControl(up mrtp.Controllable) {
+	q.lock.Lock()
+	defer q.lock.Unlock()
+	q.up = up
+}
+
+// Control implements mrtp.Controllable. It passes e on to the producer.
+func (q *Queue[T]) Control(e mrtp.ControlEvent) error {
+	q.lock.Lock()
+	up := q.up
+	q.lock.Unlock()
+	return controlUp(up, e)
 }
 
 // Pull implements mrtp.Puller. It blocks until a packet is due, the stream
@@ -236,7 +252,9 @@ func (p *paceFrames[T]) Delay(_ *T, queued int) time.Duration {
 }
 
 var (
-	_ mrtp.Sink[int]   = (*Queue[int])(nil)
-	_ mrtp.Puller[int] = (*Queue[int])(nil)
-	_ Failer           = (*Queue[int])(nil)
+	_ mrtp.Sink[int]     = (*Queue[int])(nil)
+	_ mrtp.Puller[int]   = (*Queue[int])(nil)
+	_ Failer             = (*Queue[int])(nil)
+	_ mrtp.Controllable  = (*Queue[int])(nil)
+	_ mrtp.ControlLinker = (*Queue[int])(nil)
 )

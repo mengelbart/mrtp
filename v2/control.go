@@ -37,3 +37,32 @@ func (KeyFrameRequest) controlEvent() {}
 func UnsupportedControl(e ControlEvent) error {
 	return fmt.Errorf("%w: %T", ErrUnsupportedControl, e)
 }
+
+// ControlLinker is implemented by an element that sends control events against
+// the data flow. The graph calls LinkControl with the element's upstream for
+// each edge whose upstream is Controllable, before the edge is negotiated.
+type ControlLinker interface {
+	LinkControl(up Controllable)
+}
+
+// ControlAll sends e to every upstream. It reports ErrUnsupportedControl only
+// if none of them handled e, and joins the other errors.
+func ControlAll(ups []Controllable, e ControlEvent) error {
+	var errs []error
+	handled := false
+	for _, up := range ups {
+		err := up.Control(e)
+		switch {
+		case err == nil:
+			handled = true
+		case errors.Is(err, ErrUnsupportedControl):
+		default:
+			handled = true
+			errs = append(errs, err)
+		}
+	}
+	if !handled {
+		return UnsupportedControl(e)
+	}
+	return errors.Join(errs...)
+}

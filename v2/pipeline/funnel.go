@@ -3,6 +3,7 @@ package pipeline
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/mengelbart/mrtp/v2"
@@ -12,6 +13,8 @@ import (
 // per producer, so producers stay independent and each can be driven by its own
 // segment, and ordering across inputs is arrival order.
 //
+// A control event from downstream goes to the upstream of every input.
+//
 // The funnel serialises its inputs, so a caller who must not let a slow output
 // block a fast input puts a [Queue] in front of the funnel's output.
 type Funnel[T any] struct {
@@ -20,6 +23,11 @@ type Funnel[T any] struct {
 	down   mrtp.Sink[T]
 	format mrtp.Format
 	ended  int
+
+	// controlLock is apart from mu so that a downstream may send control
+	// from inside Write.
+	controlLock sync.Mutex
+	ups         []mrtp.Controllable
 }
 
 func NewFunnel[T any]() *Funnel[T] {
@@ -63,6 +71,20 @@ func (f *Funnel[T]) Connect(s mrtp.Sink[T]) error {
 	}
 	f.down = s
 	return nil
+}
+
+// Control implements mrtp.Controllable.
+func (f *Funnel[T]) Control(e mrtp.ControlEvent) error {
+	f.controlLock.Lock()
+	ups := slices.Clone(f.ups)
+	f.controlLock.Unlock()
+	return mrtp.ControlAll(ups, e)
+}
+
+func (f *Funnel[T]) linkControl(up mrtp.Controllable) {
+	f.controlLock.Lock()
+	defer f.controlLock.Unlock()
+	f.ups = append(f.ups, up)
 }
 
 // Close implements mrtp.Element.
@@ -114,8 +136,12 @@ func (i *funnelInput[T]) Write(p mrtp.Packet[T]) error  { return i.funnel.write(
 func (i *funnelInput[T]) EndOfStream() error            { return i.funnel.endOfStream() }
 func (i *funnelInput[T]) Close() error                  { return nil }
 
+func (i *funnelInput[T]) LinkControl(up mrtp.Controllable) { i.funnel.linkControl(up) }
+
 var (
-	_ mrtp.Source[int] = (*Funnel[int])(nil)
-	_ OwnedPorts       = (*Funnel[int])(nil)
-	_ mrtp.Sink[int]   = (*funnelInput[int])(nil)
+	_ mrtp.Source[int]   = (*Funnel[int])(nil)
+	_ OwnedPorts         = (*Funnel[int])(nil)
+	_ mrtp.Sink[int]     = (*funnelInput[int])(nil)
+	_ mrtp.Controllable  = (*Funnel[int])(nil)
+	_ mrtp.ControlLinker = (*funnelInput[int])(nil)
 )

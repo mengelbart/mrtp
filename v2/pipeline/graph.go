@@ -178,8 +178,8 @@ func (g *Graph) Close() error {
 	return errors.Join(errs...)
 }
 
-// bind wires and negotiates every recorded edge, in an order that reaches an
-// element only once everything upstream of it is configured.
+// bind links control, wires and negotiates every recorded edge, in an order
+// that reaches an element only once everything upstream of it is configured.
 func (g *Graph) bind() error {
 	order, err := g.order()
 	if err != nil {
@@ -194,6 +194,11 @@ func (g *Graph) bind() error {
 		return position[a.Up] - position[b.Up]
 	})
 	for _, e := range edges {
+		if l, ok := e.Down.(mrtp.ControlLinker); ok {
+			if c, ok := e.Up.(mrtp.Controllable); ok {
+				l.LinkControl(c)
+			}
+		}
 		if err := e.bind(); err != nil {
 			return fmt.Errorf("pipeline: wiring %T to %T: %w", e.Up, e.Down, err)
 		}
