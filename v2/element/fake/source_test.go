@@ -1,0 +1,124 @@
+package fake
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/syncodec"
+)
+
+// frameCollector keeps the size, PTS, duration and keyframe flag of every
+// frame it is written.
+type frameCollector struct {
+	frames []mrtp.EncodedFrame
+	eos    int
+}
+
+func (c *frameCollector) Negotiate(mrtp.Format) error { return nil }
+func (c *frameCollector) EndOfStream() error          { c.eos++; return nil }
+func (c *frameCollector) Close() error                { return nil }
+
+func (c *frameCollector) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
+	defer p.Release()
+	f := *p.Value()
+	f.Data = make([]byte, len(f.Data))
+	c.frames = append(c.frames, f)
+	return nil
+}
+
+func newSource(t *testing.T, model Model, duration time.Duration, opts ...syncodec.Option) (*Source, *frameCollector) {
+	t.Helper()
+	codec := syncodec.DefaultConfig()
+	for _, o := range opts {
+		o(&codec)
+	}
+	src, err := New(Config{Model: model, Codec: codec, Duration: duration})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &frameCollector{}
+	if err = src.Connect(c); err != nil {
+		t.Fatal(err)
+	}
+	return src, c
+}
+
+func TestSourceFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// 8 fps for one second at 64 kbit/s is 8 frames of 1000 bytes
+		src, c := newSource(t, Perfect, time.Second,
+			syncodec.WithFramesPerSecond(8),
+			syncodec.WithRateRange(1, 1_000_000),
+			syncodec.WithInitialTargetBitrate(64_000),
+		)
+		start := time.Now()
+		if err := src.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(c.frames) != 8 || c.eos != 1 {
+			t.Fatalf("got %v frames and %v ends of stream, want 8 and 1", len(c.frames), c.eos)
+		}
+		var end time.Duration
+		for i, f := range c.frames {
+			if len(f.Data) != 1000 {
+				t.Errorf("frame %v has %v bytes, want 1000", i, len(f.Data))
+			}
+			if f.PTS != end {
+				t.Errorf("frame %v starts at %v, want the previous frame's end %v", i, f.PTS, end)
+			}
+			if f.Keyframe != (i == 0) {
+				t.Errorf("frame %v keyframe = %v, want %v", i, f.Keyframe, i == 0)
+			}
+			end = f.PTS + f.Duration
+		}
+		if end != time.Second {
+			t.Errorf("frames end at %v, want 1s", end)
+		}
+		// the first frame is due one interval after the start, and the
+		// frame due at 1s ends the run
+		if elapsed := time.Since(start); elapsed != 9*time.Second/8 {
+			t.Errorf("run took %v, want %v", elapsed, 9*time.Second/8)
+		}
+	})
+}
+
+func TestSourceStatisticalKeyframes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src, c := newSource(t, Statistical, 2*time.Second, syncodec.WithSeed(1))
+		go func() {
+			time.Sleep(time.Second)
+			src.RequestKeyFrame()
+		}()
+		if err := src.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		keyframes := 0
+		for _, f := range c.frames {
+			if f.Keyframe {
+				keyframes++
+			}
+		}
+		if !c.frames[0].Keyframe || keyframes != 2 {
+			t.Errorf("first frame keyframe = %v and %v keyframes, want true and 2", c.frames[0].Keyframe, keyframes)
+		}
+	})
+}
+
+func TestSourceCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src, c := newSource(t, Perfect, 0)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := src.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Run = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if len(c.frames) == 0 || c.eos != 0 {
+			t.Errorf("got %v frames and %v ends of stream, want some and 0", len(c.frames), c.eos)
+		}
+	})
+}
