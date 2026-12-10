@@ -1,0 +1,228 @@
+package moq
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/mengelbart/moqtransport"
+	"github.com/mengelbart/mrtp/v2"
+	"github.com/quic-go/quic-go"
+)
+
+// PublisherConfig configures a Publisher.
+type PublisherConfig struct {
+	Cache  CacheConfig
+	Egress EgressConfig
+	// RateInterval is how often a TrackSink reads the connection's pacing
+	// rate and sends it upstream as a TargetBitrate. Default 100ms.
+	RateInterval time.Duration
+	// RateFactor scales the pacing rate to the media rate, for the
+	// framing overhead. Default 0.95.
+	RateFactor float64
+}
+
+// Publisher is a MoQ client session that announces one namespace and
+// serves its tracks to subscribers, usually a relay.
+type Publisher struct {
+	cfg       PublisherConfig
+	qc        *quic.Conn
+	conn      *conn
+	ms        *moqtransport.Session
+	namespace []string
+
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	wg     sync.WaitGroup
+
+	mu     sync.Mutex
+	tracks map[string]*TrackSink
+}
+
+// NewPublisher runs a MoQ client session on qc and announces namespace.
+func NewPublisher(ctx context.Context, qc *quic.Conn, namespace []string, cfg PublisherConfig) (*Publisher, error) {
+	if cfg.RateInterval <= 0 {
+		cfg.RateInterval = 100 * time.Millisecond
+	}
+	if cfg.RateFactor <= 0 {
+		cfg.RateFactor = 0.95
+	}
+	p := &Publisher{
+		cfg:       cfg,
+		qc:        qc,
+		conn:      newConn(qc, moqtransport.PerspectiveClient),
+		namespace: namespace,
+		tracks:    map[string]*TrackSink{},
+	}
+	p.ctx, p.cancel = context.WithCancelCause(qc.Context())
+	p.ms = &moqtransport.Session{
+		InitialMaxRequestID: 100,
+		Handler:             moqtransport.HandlerFunc(rejectAll),
+		SubscribeHandler:    moqtransport.SubscribeHandlerFunc(p.handleSubscribe),
+	}
+	if err := p.ms.Run(p.conn); err != nil {
+		_ = qc.CloseWithError(0, "")
+		return nil, err
+	}
+	if err := p.ms.Announce(ctx, namespace); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+func rejectAll(w moqtransport.ResponseWriter, _ *moqtransport.Message) {
+	if w != nil {
+		_ = w.Reject(moqtransport.ErrorCodeInternal, "not supported")
+	}
+}
+
+// Track returns the sink that publishes the track called name. It is
+// subscribable until the sink ends its stream.
+func (p *Publisher) Track(name string) (*TrackSink, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tracks[name] != nil {
+		return nil, errors.New("moq: track already exists")
+	}
+	t := &TrackSink{
+		pub:   p,
+		name:  name,
+		cache: NewCache(p.cfg.Cache),
+	}
+	p.tracks[name] = t
+	return t, nil
+}
+
+func (p *Publisher) removeTrack(t *TrackSink) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tracks[t.name] == t {
+		delete(p.tracks, t.name)
+	}
+}
+
+// targetRate is the pacing rate split over the open tracks, scaled by
+// RateFactor, or 0 while it is unknown.
+func (p *Publisher) targetRate() int {
+	p.mu.Lock()
+	n := len(p.tracks)
+	p.mu.Unlock()
+	rate := p.qc.ConnectionStats().PacingRate
+	if rate == 0 || n == 0 {
+		return 0
+	}
+	return int(float64(rate) * p.cfg.RateFactor / float64(n))
+}
+
+func (p *Publisher) handleSubscribe(w *moqtransport.SubscribeResponseWriter, m *moqtransport.SubscribeMessage) {
+	p.mu.Lock()
+	t := p.tracks[m.Track]
+	p.mu.Unlock()
+	if !slices.Equal(m.Namespace, p.namespace) || t == nil {
+		_ = w.Reject(moqtransport.ErrorCodeSubscribeTrackDoesNotExist, "no such track")
+		return
+	}
+	if err := w.Accept(); err != nil {
+		return
+	}
+	p.wg.Go(func() {
+		e := &egress{cfg: p.cfg.Egress, cache: t.cache, conn: p.conn, pub: w}
+		err := e.run(p.ctx)
+		if errors.Is(err, ErrTrackEnded) {
+			_ = w.CloseWithError(moqtransport.ErrorCodeSubscribeDoneTrackEnded, "track ended")
+		}
+	})
+}
+
+// Close ends the session and waits for its subscriptions.
+func (p *Publisher) Close() error {
+	p.cancel(errors.New("moq: publisher closed"))
+	err := p.ms.Close()
+	p.wg.Wait()
+	return err
+}
+
+// TrackSink is a pipeline sink of encoded frames, publishing each frame as
+// one object. A keyframe starts a new group. It sends TargetBitrate upstream
+// from the connection's pacing rate.
+type TrackSink struct {
+	pub   *Publisher
+	name  string
+	cache *Cache
+
+	mu      sync.Mutex
+	ups     []mrtp.Controllable
+	group   uint64
+	object  uint64
+	started bool
+	polled  time.Time
+	buf     []byte
+}
+
+// LinkControl implements mrtp.ControlLinker.
+func (t *TrackSink) LinkControl(up mrtp.Controllable) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ups = append(t.ups, up)
+}
+
+// Negotiate implements mrtp.Sink. It takes any encoded video.
+func (t *TrackSink) Negotiate(f mrtp.Format) error {
+	if _, ok := f.(mrtp.EncodedVideo); !ok {
+		return errors.New("moq: track sink takes encoded video")
+	}
+	return nil
+}
+
+// Write implements mrtp.Sink.
+func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
+	defer p.Release()
+	f := p.Value()
+	now := time.Now()
+
+	t.mu.Lock()
+	switch {
+	case !t.started:
+		t.started = true
+	case f.Keyframe:
+		t.group++
+		t.object = 0
+	}
+	o := Object{Group: t.group, ID: t.object, Payload: appendFrame(nil, f, now), Arrival: now}
+	t.object++
+	var ups []mrtp.Controllable
+	if now.Sub(t.polled) >= t.pub.cfg.RateInterval {
+		t.polled = now
+		ups = t.ups
+	}
+	t.mu.Unlock()
+
+	t.cache.Append(o)
+	if len(ups) > 0 {
+		if rate := t.pub.targetRate(); rate > 0 {
+			_ = mrtp.ControlAll(ups, mrtp.TargetBitrate{Bps: rate})
+		}
+	}
+	return nil
+}
+
+// EndOfStream implements mrtp.Sink. Subscribers get the rest of the cache,
+// then SUBSCRIBE_DONE.
+func (t *TrackSink) EndOfStream() error {
+	t.cache.Close()
+	t.pub.removeTrack(t)
+	return nil
+}
+
+// Close implements mrtp.Element.
+func (t *TrackSink) Close() error {
+	return t.EndOfStream()
+}
+
+var (
+	_ mrtp.Sink[mrtp.EncodedFrame] = (*TrackSink)(nil)
+	_ mrtp.ControlLinker           = (*TrackSink)(nil)
+)

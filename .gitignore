@@ -1,4 +1,5 @@
-mrtp
+/mrtp
+/v2/mrtp
 .vscode/
 *.sqlog
 *.qlog
