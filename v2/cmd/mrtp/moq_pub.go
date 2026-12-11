@@ -58,8 +58,10 @@ func runMoQPub(ctx context.Context, args []string) error {
 		}
 		ivf, err := mediafile.NewIVFSource(r)
 		if err != nil {
+			_ = r.Close()
 			return err
 		}
+		defer ivf.Close()
 		pump := pipeline.NewPump[mrtp.EncodedFrame]()
 		if err := g.Attach(ivf, pump); err != nil {
 			return err

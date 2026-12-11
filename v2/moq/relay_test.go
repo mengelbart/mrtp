@@ -10,12 +10,15 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/element/fake"
+	"github.com/mengelbart/mrtp/v2/element/mediafile"
 	"github.com/mengelbart/mrtp/v2/moq"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
@@ -272,5 +275,110 @@ func TestRelayFanOut(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if tr := r.Track(relay.TrackName{Namespace: "room/alice", Name: "video"}); tr != nil {
 		t.Error("track still in the relay registry after the end of the stream")
+	}
+}
+
+// TestRelayIVF publishes an IVF file through the relay and checks that a
+// subscriber receives the frames, starting at a keyframe, in one group per
+// keyframe.
+func TestRelayIVF(t *testing.T) {
+	const frames, gop = 45, 15
+	path := filepath.Join(t.TempDir(), "in.ivf")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := mediafile.NewIVFSink(file)
+	if err := sink.Negotiate(mrtp.EncodedVideo{Codec: mrtp.VP8, Width: 64, Height: 48}); err != nil {
+		t.Fatal(err)
+	}
+	pool := pipeline.NewPool(func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} }, func(*mrtp.EncodedFrame) {})
+	for i := range frames {
+		p := pool.Get()
+		// VP8 frame tags: an even first byte is a key frame.
+		tag := byte(1)
+		if i%gop == 0 {
+			tag = 0
+		}
+		p.Value().Data = append([]byte{tag}, make([]byte, 500)...)
+		p.Value().PTS = time.Duration(i) * 33 * time.Millisecond
+		if err := sink.Write(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	serverTLS, clientTLS := tlsConfigs(t)
+	quicConf := &quic.Config{MaxIdleTimeout: 5 * time.Second}
+	r := relay.New(relay.Config{})
+	t.Cleanup(func() { _ = r.Close() })
+	srv, err := moq.NewServer(moq.ServerConfig{Relay: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubLink := newLink(t, 0, 5*time.Millisecond)
+	subLink := newLink(t, 0, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	for _, l := range []*link{pubLink, subLink} {
+		ln, err := quic.Listen(l.relay, serverTLS, quicConf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() { _ = srv.Serve(ctx, ln) })
+	}
+
+	ns := []string{"room", "alice"}
+	pub, err := moq.NewPublisher(t.Context(), pubLink.dial(t, clientTLS, quicConf), ns, moq.PublisherConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pub.Close() })
+	track, err := pub.Track("video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ivf, err := mediafile.NewIVFSource(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pump := pipeline.NewPump[mrtp.EncodedFrame]()
+	g := pipeline.NewGraph()
+	if err := g.Attach(ivf, pump); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Connect(pump, track); err != nil {
+		t.Fatal(err)
+	}
+	g.Terminal(pump)
+	t.Cleanup(func() { _ = g.Close() })
+
+	stats := subscribe(t, subLink.dial(t, clientTLS, nil), ns, "video")
+	if err := g.Run(ctx); err != nil {
+		t.Fatalf("publisher pipeline: %v", err)
+	}
+	select {
+	case <-stats.eos:
+	case <-time.After(5 * time.Second):
+		t.Fatal("subscriber got no end of stream")
+	}
+	stats.mu.Lock()
+	defer stats.mu.Unlock()
+	// SUBSCRIBE_DONE can overtake the final frame, so one may be missing.
+	if stats.delivered < frames-1 || stats.dropped != 0 {
+		t.Errorf("delivered %v and dropped %v frames, want at least %v and 0", stats.delivered, stats.dropped, frames-1)
+	}
+	if stats.firstKey == nil || !*stats.firstKey {
+		t.Error("subscriber did not start at a keyframe")
+	}
+	if len(stats.groups) != frames/gop {
+		t.Errorf("got %v groups, want %v", len(stats.groups), frames/gop)
 	}
 }
