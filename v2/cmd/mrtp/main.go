@@ -22,6 +22,7 @@ var commands = map[string]command{
 	"relay":   {"run the MoQ and WebRTC relay", runRelay},
 	"moq-pub": {"publish a fake or IVF track to a MoQ relay", runMoQPub},
 	"moq-sub": {"subscribe to a track at a MoQ relay", runMoQSub},
+	"webpage": {"serve the browser test page of the WebRTC relay", runWebPage},
 }
 
 func usage() {

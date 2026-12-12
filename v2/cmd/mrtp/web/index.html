@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mrtp relay test</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 1em; }
+  fieldset { display: flex; flex-wrap: wrap; gap: .5em 1em; align-items: center; }
+  #tiles { display: flex; flex-wrap: wrap; gap: 1em; margin-top: 1em; }
+  .tile { border: 1px solid #888; padding: .5em; }
+  .tile h3 { margin: 0 0 .3em; font-size: 1em; }
+  video { width: 320px; background: #000; display: block; }
+  pre { font: 12px ui-monospace, monospace; margin: .3em 0 0; white-space: pre-wrap; }
+  #log { height: 12em; overflow: auto; border: 1px solid #888; padding: .3em; }
+</style>
+</head>
+<body>
+<fieldset>
+  <label>Relay <input id="relay" size="28"></label>
+  <label>Room <input id="room" value="test" size="10"></label>
+  <label>Name <input id="name" size="10" placeholder="random"></label>
+  <button id="join">Join</button>
+  <button id="leave" disabled>Leave</button>
+  <label>Video codec <select id="codec">
+    <option value="">browser default</option>
+    <option>VP8</option><option>H264</option><option>VP9</option><option>AV1</option>
+  </select></label>
+  <label><input type="checkbox" id="simulcast" checked> Simulcast</label>
+  <label><input type="checkbox" id="audio" checked> Audio</label>
+  <button id="publish" disabled>Publish</button>
+  <button id="unpublish" disabled>Stop publishing</button>
+</fieldset>
+<div id="tiles"></div>
+<h3>Log</h3>
+<pre id="log"></pre>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// Simulcast layers in order of increasing quality, as the relay expects.
+const layers = [
+  { rid: "l", scaleResolutionDownBy: 4, maxBitrate: 150_000 },
+  { rid: "m", scaleResolutionDownBy: 2, maxBitrate: 500_000 },
+  { rid: "h", scaleResolutionDownBy: 1, maxBitrate: 1_500_000 },
+];
+
+let ws = null;
+let subPC = null;
+let pubPC = null;
+let localStream = null;
+// Serializes the handling of subscribe offers.
+let subQueue = Promise.resolve();
+
+function log(...args) {
+  const line = `${new Date().toISOString().slice(11, 23)} ${args.join(" ")}\n`;
+  window.mrtpLog.push(line.trimEnd());
+  const el = $("log");
+  el.textContent += line;
+  el.scrollTop = el.scrollHeight;
+  console.log(...args);
+}
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+function sendCandidates(pc, target) {
+  pc.onicecandidate = (e) => {
+    if (e.candidate && e.candidate.candidate) send({ type: "candidate", target, candidate: e.candidate.toJSON() });
+  };
+  pc.oniceconnectionstatechange = () => log(`${target} ice:`, pc.iceConnectionState);
+}
+
+function setJoined(joined) {
+  $("join").disabled = joined;
+  $("leave").disabled = !joined;
+  $("publish").disabled = !joined;
+  $("unpublish").disabled = true;
+}
+
+function join() {
+  ws = new WebSocket($("relay").value);
+  ws.onopen = () => send({ type: "join", room: $("room").value, participant: $("name").value });
+  ws.onclose = () => { log("signaling closed"); leave(); };
+  ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+  newSubscriber();
+}
+
+function leave() {
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  stopPublishing();
+  if (subPC) { subPC.close(); subPC = null; }
+  $("tiles").replaceChildren();
+  setJoined(false);
+}
+
+function newSubscriber() {
+  subPC = new RTCPeerConnection();
+  sendCandidates(subPC, "subscribe");
+  subPC.ontrack = (e) => {
+    const stream = e.streams[0];
+    if (!stream) return;
+    log("track", e.track.kind, "from", stream.id, "track", e.track.id);
+    remoteTile(stream);
+    stream.onremovetrack = () => { if (stream.getTracks().length === 0) removeTile(stream.id); };
+    e.track.onended = () => { if (stream.getTracks().every((t) => t.readyState === "ended")) removeTile(stream.id); };
+  };
+}
+
+async function onMessage(m) {
+  switch (m.type) {
+  case "joined":
+    log("joined room", m.room, "as", m.participant);
+    $("name").value = m.participant;
+    setJoined(true);
+    if (params.has("publish")) publish();
+    break;
+  case "subscribe-offer":
+    subQueue = subQueue.then(() => answerSubscribe(m.sdp)).catch((err) => log("subscribe:", err));
+    break;
+  case "publish-answer":
+    if (pubPC) await pubPC.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch((err) => log("publish answer:", err));
+    break;
+  case "error":
+    log("server error:", m.error);
+    break;
+  default:
+    log("unexpected message", m.type);
+  }
+}
+
+async function answerSubscribe(sdp) {
+  if (!subPC) return;
+  await subPC.setRemoteDescription({ type: "offer", sdp });
+  const answer = await subPC.createAnswer();
+  await subPC.setLocalDescription(answer);
+  send({ type: "subscribe-answer", sdp: subPC.localDescription.sdp });
+}
+
+async function publish() {
+  try {
+    stopPublishing();
+    localStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 1280, height: 720, frameRate: 30 },
+      audio: $("audio").checked,
+    });
+    // The relay needs a new publisher connection for each publication.
+    pubPC = new RTCPeerConnection();
+    sendCandidates(pubPC, "publish");
+    for (const track of localStream.getTracks()) {
+      const init = { direction: "sendonly", streams: [localStream] };
+      if (track.kind === "video" && $("simulcast").checked) {
+        // Chrome sends VP9 and AV1 simulcast only with a scalability mode per layer.
+        const svc = ["VP9", "AV1"].includes($("codec").value);
+        init.sendEncodings = layers.map((l) => (svc ? { ...l, scalabilityMode: "L1T3" } : { ...l }));
+      }
+      const tr = pubPC.addTransceiver(track, init);
+      if (track.kind === "video") preferCodec(tr, $("codec").value);
+    }
+    await pubPC.setLocalDescription(await pubPC.createOffer());
+    send({ type: "publish-offer", sdp: pubPC.localDescription.sdp });
+    localTile();
+    $("unpublish").disabled = false;
+  } catch (err) {
+    log("publish:", err);
+    stopPublishing();
+  }
+}
+
+function stopPublishing() {
+  if (pubPC) { pubPC.close(); pubPC = null; }
+  if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+  removeTile("local");
+  $("unpublish").disabled = true;
+}
+
+function preferCodec(tr, name) {
+  if (!name || !tr.setCodecPreferences) return;
+  const codecs = RTCRtpReceiver.getCapabilities("video").codecs;
+  const mime = `video/${name}`.toLowerCase();
+  const chosen = codecs.filter((c) => c.mimeType.toLowerCase() === mime);
+  if (chosen.length === 0) { log("codec not supported:", name); return; }
+  // Offer only the chosen codec, the relay picks by its own preference.
+  tr.setCodecPreferences([...chosen, ...codecs.filter((c) => c.mimeType.toLowerCase() === "video/rtx")]);
+}
+
+function tile(id, title) {
+  let el = document.getElementById(`tile-${id}`);
+  if (el) return el;
+  el = document.createElement("div");
+  el.className = "tile";
+  el.id = `tile-${id}`;
+  const h = document.createElement("h3");
+  h.textContent = title;
+  const video = document.createElement("video");
+  video.autoplay = true;
+  video.playsInline = true;
+  const stats = document.createElement("pre");
+  el.append(h, video, stats);
+  $("tiles").append(el);
+  return el;
+}
+
+function localTile() {
+  const el = tile("local", `${$("name").value} (local)`);
+  const video = el.querySelector("video");
+  video.muted = true;
+  video.srcObject = localStream;
+}
+
+function remoteTile(stream) {
+  const el = tile(stream.id, stream.id);
+  const video = el.querySelector("video");
+  if (video.srcObject !== stream) video.srcObject = stream;
+}
+
+function removeTile(id) {
+  document.getElementById(`tile-${id}`)?.remove();
+}
+
+// Previous byte counters by stats id, for bitrates.
+const prev = new Map();
+
+function kbps(s) {
+  const p = prev.get(s.id);
+  prev.set(s.id, s);
+  const bytes = s.bytesReceived ?? s.bytesSent;
+  const pBytes = p ? (p.bytesReceived ?? p.bytesSent) : undefined;
+  if (pBytes === undefined || s.timestamp <= p.timestamp) return 0;
+  return Math.round((bytes - pBytes) * 8 / (s.timestamp - p.timestamp));
+}
+
+// rtpStats returns the fields of an inbound or outbound RTP stats entry.
+function rtpStats(s, report) {
+  const r = { kind: s.kind, codec: report.get(s.codecId)?.mimeType.split("/")[1] ?? "", kbps: kbps(s) };
+  if (s.kind === "video") {
+    Object.assign(r, { width: s.frameWidth ?? 0, height: s.frameHeight ?? 0, fps: s.framesPerSecond ?? 0 });
+  }
+  return r;
+}
+
+function nominatedPair(report) {
+  let pair;
+  report.forEach((s) => { if (s.type === "candidate-pair" && s.nominated) pair = s; });
+  return pair;
+}
+
+// mrtpStats holds the latest stats, updated every second: out lists the
+// published streams, in the received tracks by participant.
+window.mrtpStats = { participant: "", joined: false, out: [], in: {} };
+// mrtpLog holds the log lines.
+window.mrtpLog = [];
+
+async function collectStats() {
+  const st = { participant: $("name").value, joined: $("join").disabled, out: [], in: {} };
+  if (pubPC && localStream) {
+    const report = await pubPC.getStats();
+    report.forEach((s) => {
+      if (s.type !== "outbound-rtp") return;
+      const r = rtpStats(s, report);
+      if (s.rid) r.rid = s.rid;
+      if (s.kind === "video") r.limitation = s.qualityLimitationReason ?? "none";
+      st.out.push(r);
+    });
+    const pair = nominatedPair(report);
+    if (pair?.currentRoundTripTime !== undefined) st.rttMs = Math.round(pair.currentRoundTripTime * 1000);
+  }
+  if (subPC) {
+    const report = await subPC.getStats();
+    const byTrack = new Map();
+    report.forEach((s) => {
+      if (s.type !== "inbound-rtp") return;
+      const r = rtpStats(s, report);
+      Object.assign(r, { lost: s.packetsLost ?? 0 });
+      if (s.kind === "video") Object.assign(r, { framesDecoded: s.framesDecoded ?? 0, nack: s.nackCount ?? 0, pli: s.pliCount ?? 0 });
+      byTrack.set(s.trackIdentifier, r);
+    });
+    for (const el of $("tiles").children) {
+      const stream = el.querySelector("video").srcObject;
+      if (el.id === "tile-local" || !stream) continue;
+      st.in[stream.id] = stream.getTracks().map((t) => byTrack.get(t.id)).filter(Boolean);
+    }
+    const pair = nominatedPair(report);
+    if (pair?.availableIncomingBitrate !== undefined) st.availableInKbps = Math.round(pair.availableIncomingBitrate / 1000);
+  }
+  return st;
+}
+
+function statsLine(dir, r) {
+  let line = `${dir} ${r.rid ?? r.kind}: ${r.codec}`;
+  if (r.kind === "video") line += r.width ? ` ${r.width}x${r.height}@${r.fps}` : " no frames";
+  line += ` ${r.kbps} kbit/s`;
+  if (dir === "in") line += ` loss ${r.lost}` + (r.kind === "video" ? ` nack ${r.nack} pli ${r.pli}` : "");
+  if (r.limitation && r.limitation !== "none") line += ` (${r.limitation})`;
+  return line;
+}
+
+async function updateStats() {
+  const st = await collectStats();
+  window.mrtpStats = st;
+  const local = document.getElementById("tile-local");
+  if (local) {
+    const lines = st.out.map((r) => statsLine("out", r)).sort();
+    if (st.rttMs !== undefined) lines.push(`rtt ${st.rttMs} ms`);
+    local.querySelector("pre").textContent = lines.join("\n");
+  }
+  for (const [id, tracks] of Object.entries(st.in)) {
+    const lines = tracks.map((r) => statsLine("in", r)).sort();
+    if (st.availableInKbps !== undefined) lines.push(`available in ${st.availableInKbps} kbit/s`);
+    document.getElementById(`tile-${id}`).querySelector("pre").textContent = lines.join("\n");
+  }
+}
+
+$("join").onclick = join;
+$("leave").onclick = leave;
+$("publish").onclick = publish;
+$("unpublish").onclick = stopPublishing;
+setInterval(() => updateStats().catch((err) => log("stats:", err)), 1000);
+
+// URL parameters preset the form: relay, room, name, codec, simulcast=0,
+// audio=0, join and publish to start without clicking. The relay defaults to
+// the one in config.json, else /ws of the page's own host.
+const params = new URLSearchParams(location.search);
+
+async function init() {
+  const own = new URL("ws", location.href);
+  own.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  $("relay").value = own.href;
+  try {
+    const cfg = await (await fetch("config.json")).json();
+    if (cfg.relay) $("relay").value = cfg.relay;
+  } catch (err) {
+    log("no config.json, using", own.href);
+  }
+  for (const id of ["relay", "room", "name", "codec"]) if (params.has(id)) $(id).value = params.get(id);
+  for (const id of ["simulcast", "audio"]) if (params.get(id) === "0") $(id).checked = false;
+  if (params.has("join") || params.has("publish")) join();
+}
+init();
+</script>
+</body>
+</html>
