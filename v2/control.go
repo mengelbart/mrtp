@@ -28,7 +28,11 @@ type TargetBitrate struct {
 }
 
 // KeyFrameRequest asks a source to make its next frame a keyframe.
-type KeyFrameRequest struct{}
+type KeyFrameRequest struct {
+	// Layer is the requested layer, indexed from the lowest quality up.
+	// Single-layer sources ignore it.
+	Layer int
+}
 
 func (TargetBitrate) controlEvent()   {}
 func (KeyFrameRequest) controlEvent() {}
