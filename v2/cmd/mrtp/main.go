@@ -19,7 +19,7 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"relay":   {"run the MoQ relay", runRelay},
+	"relay":   {"run the MoQ and WebRTC relay", runRelay},
 	"moq-pub": {"publish a fake or IVF track to a MoQ relay", runMoQPub},
 	"moq-sub": {"subscribe to a track at a MoQ relay", runMoQSub},
 }
