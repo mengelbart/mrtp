@@ -61,7 +61,7 @@ func runMoQPub(ctx context.Context, args []string) error {
 			_ = r.Close()
 			return err
 		}
-		defer ivf.Close()
+		defer func() { _ = ivf.Close() }()
 		pump := pipeline.NewPump[mrtp.EncodedFrame]()
 		if err := g.Attach(ivf, pump); err != nil {
 			return err
@@ -81,7 +81,7 @@ func runMoQPub(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer pub.Close()
+	defer func() { _ = pub.Close() }()
 	sink, err := pub.Track(*track)
 	if err != nil {
 		return err

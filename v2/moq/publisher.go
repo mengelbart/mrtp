@@ -159,7 +159,6 @@ type TrackSink struct {
 	object  uint64
 	started bool
 	polled  time.Time
-	buf     []byte
 }
 
 // LinkControl implements mrtp.ControlLinker.

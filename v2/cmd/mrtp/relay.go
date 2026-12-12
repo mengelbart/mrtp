@@ -28,7 +28,7 @@ func runRelay(ctx context.Context, args []string) error {
 		return err
 	}
 	r := relay.New(relay.Config{IdleTimeout: *idle})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	srv, err := moq.NewServer(moq.ServerConfig{
 		Relay:  r,
 		Cache:  moq.CacheConfig{MaxGroups: *cacheGroups},
@@ -41,7 +41,7 @@ func runRelay(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	slog.Info("relay listening", "addr", l.Addr(), "cc", qf.cc)
 	return srv.Serve(ctx, l)
 }

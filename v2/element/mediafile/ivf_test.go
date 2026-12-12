@@ -50,7 +50,7 @@ func TestIVFRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer src.Close()
+		defer func() { _ = src.Close() }()
 		if src.Format() != format {
 			t.Fatalf("format %v, want %v", src.Format(), format)
 		}

@@ -39,7 +39,7 @@ func runMoQSub(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer sub.Close()
+	defer func() { _ = sub.Close() }()
 	ns := splitNamespace(*namespace)
 	if err := sub.WaitAnnounced(dialCtx, ns); err != nil {
 		return err
@@ -57,7 +57,7 @@ func runMoQSub(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			w = f
 		}
 		enc := json.NewEncoder(w)

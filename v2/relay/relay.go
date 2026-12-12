@@ -64,7 +64,7 @@ func (r *Relay) NewSession(protocol string) (*Session, error) {
 	s := newSession(r, r.nextID, protocol)
 	r.sessions[s.id] = s
 	if r.cfg.IdleTimeout > 0 {
-		s.idle = time.AfterFunc(r.cfg.IdleTimeout, func() { s.Close(ErrIdleTimeout) })
+		s.idle = time.AfterFunc(r.cfg.IdleTimeout, func() { _ = s.Close(ErrIdleTimeout) })
 	}
 	return s, nil
 }
