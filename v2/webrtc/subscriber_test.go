@@ -8,10 +8,10 @@ import (
 
 func TestPayloadTypes(t *testing.T) {
 	s := &subscriber{pts: map[codecConfig]outCodec{}}
-	video := func(name, fmtp string) *track {
-		return &track{kind: jsep.KindVideo, codec: jsep.Codec{Name: name, ClockRate: 90000, Fmtp: fmtp}}
+	video := func(name, fmtp string) trackInfo {
+		return trackInfo{kind: jsep.KindVideo, codec: jsep.Codec{Name: name, ClockRate: 90000, Fmtp: fmtp}}
 	}
-	alloc := func(ti *track) outCodec {
+	alloc := func(ti trackInfo) outCodec {
 		t.Helper()
 		oc, ok := s.payloadTypesLocked(ti)
 		if !ok {
@@ -31,7 +31,7 @@ func TestPayloadTypes(t *testing.T) {
 		t.Errorf("second H264 configuration shares %v", h1)
 	}
 	alloc(video("VP8", ""))
-	if opus := alloc(&track{kind: jsep.KindAudio, codec: jsep.Codec{Name: "opus", ClockRate: 48000, Channels: 2}}); opus != outCodecs["opus"] {
+	if opus := alloc(trackInfo{kind: jsep.KindAudio, codec: jsep.Codec{Name: "opus", ClockRate: 48000, Channels: 2}}); opus != outCodecs["opus"] {
 		t.Errorf("opus = %v, want %v", opus, outCodecs["opus"])
 	}
 

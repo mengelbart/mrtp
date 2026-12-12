@@ -196,7 +196,7 @@ func (s *Server) join(p *peer, m Message) (*client, error) {
 	r.clients[name] = c
 	for _, o := range r.clients {
 		if o != c && o.pub != nil {
-			c.sub.add(o.pub.tracks)
+			c.sub.add(o.pub.upstreams())
 		}
 	}
 	s.mu.Unlock()
@@ -245,7 +245,7 @@ func (s *Server) unsubscribeLocked(roomName string, pub *publisher) []*subscribe
 	var subs []*subscriber
 	for _, o := range r.clients {
 		if o != pub.client {
-			o.sub.remove(pub)
+			o.sub.remove(pub.upstreams())
 			subs = append(subs, o.sub)
 		}
 	}
@@ -361,7 +361,7 @@ func (c *client) publish(raw string) error {
 	subs = subs[:0]
 	for _, other := range r.clients {
 		if other != c {
-			other.sub.add(pub.tracks)
+			other.sub.add(pub.upstreams())
 			subs = append(subs, other.sub)
 		}
 	}

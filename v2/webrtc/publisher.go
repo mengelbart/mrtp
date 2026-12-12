@@ -205,9 +205,18 @@ func (p *publisher) onRTP(in transport.Packet) {
 	}
 	for _, d := range downs {
 		if ssrc, need := d.forward(i, pkt, now); need {
-			p.requestKeyframe(t, ssrc)
+			t.requestKeyframe(ssrc)
 		}
 	}
+}
+
+// upstreams returns the tracks of p for subscribers.
+func (p *publisher) upstreams() []upstream {
+	ups := make([]upstream, len(p.tracks))
+	for i, t := range p.tracks {
+		ups[i] = t
+	}
+	return ups
 }
 
 // receive attributes pkt to a track and layer and restores retransmissions
@@ -281,10 +290,25 @@ func (t *track) newLayer(ssrc uint32) *layer {
 	return l
 }
 
-// requestKeyframe asks for a keyframe of the layer of t with the given SSRC.
-func (p *publisher) requestKeyframe(t *track, ssrc uint32) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func (t *track) info() trackInfo {
+	return trackInfo{
+		name:   t.rt.Name(),
+		stream: t.pub.client.name,
+		id:     t.id,
+		kind:   t.kind,
+		codec:  t.codec,
+		kf:     t.kf,
+		rids:   t.rids,
+	}
+}
+
+func (t *track) bitrate(i int, now time.Time) uint64 {
+	return t.rates.Bitrate(i, now)
+}
+
+func (t *track) requestKeyframe(ssrc uint32) {
+	t.pub.mu.Lock()
+	defer t.pub.mu.Unlock()
 	for _, l := range t.layers {
 		if l != nil && l.ssrc == ssrc && l.keyframes != nil {
 			l.keyframes.Request(time.Now())

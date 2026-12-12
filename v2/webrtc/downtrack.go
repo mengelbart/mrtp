@@ -29,7 +29,8 @@ const (
 // downTrack forwards one track to one subscriber.
 type downTrack struct {
 	sub           *subscriber
-	track         *track
+	up            upstream
+	info          trackInfo
 	ssrc, rtxSSRC uint32
 	pt, rtxPT     uint8
 
@@ -50,10 +51,11 @@ type downTrack struct {
 	sent   bool
 }
 
-func newDownTrack(s *subscriber, t *track, oc outCodec) *downTrack {
+func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTrack {
 	d := &downTrack{
 		sub:     s,
-		track:   t,
+		up:      up,
+		info:    t,
 		ssrc:    rand.Uint32() | 1,
 		rtxSSRC: rand.Uint32() | 1,
 		pt:      oc.pt,
@@ -108,7 +110,7 @@ func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) (ssrc uint32,
 			return ssrc, need
 		}
 		if switched {
-			d.sub.client.log.Debug("layer switch", "track", d.track.rt.Name(), "rid", d.track.rids[i])
+			d.sub.client.log.Debug("layer switch", "track", d.info.name, "rid", d.info.rids[i])
 			d.rw.Switch(pkt.SSRC)
 		}
 	}
@@ -183,7 +185,7 @@ func (d *downTrack) requestKeyframe() {
 	src, ok := d.rw.Source()
 	d.mu.Unlock()
 	if ok {
-		d.track.pub.requestKeyframe(d.track, src)
+		d.up.requestKeyframe(src)
 	}
 }
 
@@ -196,12 +198,11 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 	if d.sel == nil {
 		return 0, 0
 	}
-	rates := d.track.rates
 	n := d.sel.Layers()
 	fit := func(b uint64) int {
 		best := 0
 		for i := range n {
-			if r := rates.Bitrate(i, now); r > 0 && r <= b {
+			if r := d.up.bitrate(i, now); r > 0 && r <= b {
 				best = i
 			}
 		}
@@ -233,9 +234,9 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 	if !ok {
 		return 0, 0
 	}
-	current = rates.Bitrate(cur, now)
+	current = d.up.bitrate(cur, now)
 	for i := cur + 1; i < n; i++ {
-		if r := rates.Bitrate(i, now); r > 0 {
+		if r := d.up.bitrate(i, now); r > 0 {
 			return current, r / 9 * 10
 		}
 	}

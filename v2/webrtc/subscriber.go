@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -59,27 +60,28 @@ func newSubscriber(c *client, conn *connection) *subscriber {
 	return s
 }
 
-// add subscribes to tracks. negotiate sends the offer.
-func (s *subscriber) add(tracks []*track) {
+// add subscribes to ups. negotiate sends the offer.
+func (s *subscriber) add(ups []upstream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, t := range tracks {
+	for _, up := range ups {
+		t := up.info()
 		oc, ok := s.payloadTypesLocked(t)
 		if !ok {
-			s.client.log.Warn("no free payload type", "track", t.rt.Name())
+			s.client.log.Warn("no free payload type", "track", t.name)
 			continue
 		}
-		d := newDownTrack(s, t, oc)
+		d := newDownTrack(s, up, t, oc)
 		mid := strconv.Itoa(len(s.sections))
 		s.sections = append(s.sections, &section{mid: mid, media: subscribeMedia(mid, d), down: d})
-		t.subscribe(d)
+		up.subscribe(d)
 		s.changed = true
 	}
 }
 
 // payloadTypesLocked returns the payload types of t's codec configuration,
 // allocating them on first use. ok is false if none are free.
-func (s *subscriber) payloadTypesLocked(t *track) (oc outCodec, ok bool) {
+func (s *subscriber) payloadTypesLocked(t trackInfo) (oc outCodec, ok bool) {
 	cfg := configOf(t.codec)
 	if oc, ok := s.pts[cfg]; ok {
 		return oc, true
@@ -113,13 +115,13 @@ func (s *subscriber) payloadTypesLocked(t *track) (oc outCodec, ok bool) {
 	return oc, true
 }
 
-// remove unsubscribes from the tracks of p.
-func (s *subscriber) remove(p *publisher) {
+// remove unsubscribes from ups.
+func (s *subscriber) remove(ups []upstream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sec := range s.sections {
-		if d := sec.down; d != nil && d.track.pub == p {
-			d.track.unsubscribe(d)
+		if d := sec.down; d != nil && slices.Contains(ups, d.up) {
+			d.up.unsubscribe(d)
 			sec.down = nil
 			sec.media = inactive(sec.media)
 			s.changed = true
@@ -223,7 +225,7 @@ func (s *subscriber) close() {
 	s.mu.Lock()
 	for _, sec := range s.sections {
 		if sec.down != nil {
-			sec.down.track.unsubscribe(sec.down)
+			sec.down.up.unsubscribe(sec.down)
 			sec.down = nil
 		}
 	}
@@ -321,8 +323,8 @@ func (s *subscriber) allocate(rate uint64, now time.Time) uint64 {
 		if !d.active() {
 			continue
 		}
-		if d.track.kind == jsep.KindAudio {
-			audio += d.track.rates.Bitrate(0, now)
+		if d.info.kind == jsep.KindAudio {
+			audio += d.up.bitrate(0, now)
 		} else {
 			videos = append(videos, d)
 		}

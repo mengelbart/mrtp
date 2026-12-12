@@ -224,7 +224,7 @@ func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) 
 
 // subscribeMedia returns the sendonly m-section of a subscriber offer for d.
 func subscribeMedia(mid string, d *downTrack) jsep.Media {
-	t := d.track
+	t := d.info
 	kind := t.kind
 	m := jsep.Media{
 		Mid:              mid,
@@ -238,7 +238,7 @@ func subscribeMedia(mid string, d *downTrack) jsep.Media {
 		c.Feedback = append(c.Feedback, jsep.FeedbackNACK, jsep.FeedbackPLI, jsep.FeedbackFIR)
 	}
 	m.Codecs = []jsep.Codec{c}
-	stream, track := t.pub.client.name, t.id
+	stream, track := t.stream, t.id
 	msid := stream + " " + track
 	m.Direction = jsep.DirectionSendOnly
 	m.MSID = []string{stream, track}
