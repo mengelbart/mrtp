@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/webrtc/internal/forward"
 	"github.com/mengelbart/webrtc-go/jsep"
 	"github.com/mengelbart/webrtc-go/media/nack"
@@ -94,10 +95,18 @@ func (d *downTrack) active() bool {
 }
 
 // forward rewrites and enqueues a packet of layer i if that layer is
-// selected. need is set while a layer switch waits for a keyframe of ssrc.
-func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) (ssrc uint32, need bool) {
+// selected. While a layer switch waits, it asks the upstream for a keyframe.
+func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	layer, need := d.forwardLocked(i, pkt, now)
+	d.mu.Unlock()
+	if need {
+		d.control(mrtp.KeyFrameRequest{Layer: layer})
+	}
+}
+
+// forwardLocked returns the layer to request a keyframe of, if any.
+func (d *downTrack) forwardLocked(i int, pkt *rtp.Packet, now time.Time) (layer int, need bool) {
 	if d.pacer == nil || !d.sub.conn.isReady() {
 		return 0, false
 	}
@@ -105,9 +114,9 @@ func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) (ssrc uint32,
 		d.rw.Switch(pkt.SSRC)
 	} else {
 		fwd, switched := d.sel.Process(i, pkt)
-		ssrc, need = d.sel.Pending()
+		layer, need = d.sel.Pending()
 		if !fwd {
-			return ssrc, need
+			return layer, need
 		}
 		if switched {
 			d.sub.client.log.Debug("layer switch", "track", d.info.name, "rid", d.info.rids[i])
@@ -123,7 +132,7 @@ func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) (ssrc uint32,
 		SSRC:           pkt.SSRC,
 	}
 	if !d.rw.Rewrite(&h, now) {
-		return ssrc, need
+		return layer, need
 	}
 	out := &rtp.Packet{Header: h, Payload: slices.Clone(pkt.Payload)}
 	if len(out.Payload) == 0 {
@@ -134,7 +143,13 @@ func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) (ssrc uint32,
 	}
 	d.lastTS, d.sent = h.Timestamp, true
 	d.enqueueLocked(out)
-	return ssrc, need
+	return layer, need
+}
+
+func (d *downTrack) control(e mrtp.ControlEvent) {
+	if err := d.up.Control(e); err != nil {
+		d.sub.client.log.Debug("control", "track", d.info.name, "event", e, "err", err)
+	}
 }
 
 func (d *downTrack) enqueueLocked(pkt *rtp.Packet) {
@@ -181,11 +196,14 @@ func (d *downTrack) probe() int {
 // requestKeyframe forwards a keyframe request of the subscriber to the
 // forwarded layer.
 func (d *downTrack) requestKeyframe() {
+	if d.sel == nil {
+		return
+	}
 	d.mu.Lock()
-	src, ok := d.rw.Source()
+	layer, ok := d.sel.Current()
 	d.mu.Unlock()
 	if ok {
-		d.up.requestKeyframe(src)
+		d.control(mrtp.KeyFrameRequest{Layer: layer})
 	}
 }
 

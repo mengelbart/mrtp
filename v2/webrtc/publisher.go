@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -204,9 +205,7 @@ func (p *publisher) onRTP(in transport.Packet) {
 		p.client.rs.Touch()
 	}
 	for _, d := range downs {
-		if ssrc, need := d.forward(i, pkt, now); need {
-			t.requestKeyframe(ssrc)
-		}
+		d.forward(i, pkt, now)
 	}
 }
 
@@ -306,14 +305,22 @@ func (t *track) bitrate(i int, now time.Time) uint64 {
 	return t.rates.Bitrate(i, now)
 }
 
-func (t *track) requestKeyframe(ssrc uint32) {
+// Control implements mrtp.Controllable. It handles KeyFrameRequest of video
+// tracks.
+func (t *track) Control(e mrtp.ControlEvent) error {
+	req, ok := e.(mrtp.KeyFrameRequest)
+	if !ok || t.kind != jsep.KindVideo {
+		return mrtp.UnsupportedControl(e)
+	}
+	if req.Layer < 0 || req.Layer >= len(t.layers) {
+		return fmt.Errorf("track %s has no layer %d", t.id, req.Layer)
+	}
 	t.pub.mu.Lock()
 	defer t.pub.mu.Unlock()
-	for _, l := range t.layers {
-		if l != nil && l.ssrc == ssrc && l.keyframes != nil {
-			l.keyframes.Request(time.Now())
-		}
+	if l := t.layers[req.Layer]; l != nil && l.keyframes != nil {
+		l.keyframes.Request(time.Now())
 	}
+	return nil
 }
 
 // run sends due transport-cc reports, NACKs and keyframe requests until the

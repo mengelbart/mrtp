@@ -91,8 +91,8 @@ func TestSelector(t *testing.T) {
 	if fwd, _ := s.Process(0, pkt(10, false)); fwd {
 		t.Fatal("forwarded before keyframe")
 	}
-	if ssrc, ok := s.Pending(); !ok || ssrc != 10 {
-		t.Fatalf("Pending = %d, %v", ssrc, ok)
+	if layer, ok := s.Pending(); !ok || layer != 0 {
+		t.Fatalf("Pending = %d, %v", layer, ok)
 	}
 	if fwd, sw := s.Process(0, pkt(10, true)); !fwd || !sw {
 		t.Fatal("keyframe of target not forwarded as switch")
@@ -107,8 +107,8 @@ func TestSelector(t *testing.T) {
 	if fwd, _ := s.Process(0, pkt(10, false)); !fwd {
 		t.Fatal("current layer not forwarded while switch waits")
 	}
-	if ssrc, ok := s.Pending(); !ok || ssrc != 20 {
-		t.Fatalf("Pending = %d, %v", ssrc, ok)
+	if layer, ok := s.Pending(); !ok || layer != 1 {
+		t.Fatalf("Pending = %d, %v", layer, ok)
 	}
 	if fwd, sw := s.Process(1, pkt(20, true)); !fwd || !sw {
 		t.Fatal("switch not done at keyframe")
@@ -124,8 +124,8 @@ func TestSelector(t *testing.T) {
 	if fwd, _ := s.Process(1, pkt(30, false)); fwd {
 		t.Fatal("new source forwarded before keyframe")
 	}
-	if ssrc, ok := s.Pending(); !ok || ssrc != 30 {
-		t.Fatalf("Pending = %d, %v", ssrc, ok)
+	if layer, ok := s.Pending(); !ok || layer != 1 {
+		t.Fatalf("Pending = %d, %v", layer, ok)
 	}
 	if fwd, sw := s.Process(1, pkt(30, true)); !fwd || !sw {
 		t.Fatal("new source not forwarded as switch at keyframe")

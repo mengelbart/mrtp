@@ -3,6 +3,7 @@ package webrtc
 import (
 	"time"
 
+	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/webrtc-go/jsep"
 	"github.com/mengelbart/webrtc-go/media/keyframe"
@@ -23,13 +24,12 @@ type trackInfo struct {
 }
 
 // upstream is what a downTrack forwards from. Packets arrive through
-// downTrack.forward.
+// downTrack.forward, keyframe requests go out through Control.
 type upstream interface {
+	mrtp.Controllable
 	info() trackInfo
 	// bitrate is the received rate of layer i in bit/s, 0 if inactive.
 	bitrate(i int, now time.Time) uint64
-	// requestKeyframe asks for a keyframe of the layer with the given SSRC.
-	requestKeyframe(ssrc uint32)
 	subscribe(d *downTrack)
 	unsubscribe(d *downTrack)
 }

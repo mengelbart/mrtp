@@ -47,9 +47,6 @@ func NewRewriter(ssrc, clockRate uint32) *Rewriter {
 // SSRC returns the output SSRC.
 func (r *Rewriter) SSRC() uint32 { return r.ssrc }
 
-// Source returns the selected input SSRC, false before the first Switch.
-func (r *Rewriter) Source() (uint32, bool) { return r.src, r.hasSrc }
-
 // Switch selects the input source. Packets of other sources are dropped from
 // now on. The new mapping starts at the next packet of src.
 func (r *Rewriter) Switch(src uint32) {

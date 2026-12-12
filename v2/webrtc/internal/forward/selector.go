@@ -13,11 +13,10 @@ type Selector struct {
 	codec   keyframe.Codec
 	target  int
 	current int
-	// src is the forwarded source of the current layer. stale is set while a
-	// new source of it waits for a keyframe.
-	src   uint32
+	// ssrc is the source of the current layer. stale is set while a new
+	// source of it waits for a keyframe.
+	ssrc  uint32
 	stale bool
-	ssrcs []uint32
 	seen  []bool
 }
 
@@ -27,17 +26,16 @@ func NewSelector(codec keyframe.Codec, n int) *Selector {
 	return &Selector{
 		codec:   codec,
 		current: -1,
-		ssrcs:   make([]uint32, n),
 		seen:    make([]bool, n),
 	}
 }
 
 // Layers returns the number of layers.
-func (s *Selector) Layers() int { return len(s.ssrcs) }
+func (s *Selector) Layers() int { return len(s.seen) }
 
 // SetTarget selects the layer to switch to at its next keyframe.
 func (s *Selector) SetTarget(i int) {
-	if i >= 0 && i < len(s.ssrcs) {
+	if i >= 0 && i < len(s.seen) {
 		s.target = i
 	}
 }
@@ -48,15 +46,15 @@ func (s *Selector) Target() int { return s.target }
 // Current returns the forwarded layer, false before the first keyframe.
 func (s *Selector) Current() (int, bool) { return s.current, s.current >= 0 }
 
-// Pending returns the SSRC that waits for a keyframe: the target layer's
-// while a switch to it waits, else the current layer's new source. It stays
-// true until the keyframe arrives, so callers rate-limit their requests.
-func (s *Selector) Pending() (ssrc uint32, ok bool) {
+// Pending returns the layer that waits for a keyframe: the target while a
+// switch to it waits, else the current layer while its new source waits. It
+// stays true until the keyframe arrives, so callers rate-limit their requests.
+func (s *Selector) Pending() (layer int, ok bool) {
 	switch {
 	case s.current != s.target && s.seen[s.target]:
-		return s.ssrcs[s.target], true
+		return s.target, true
 	case s.stale:
-		return s.ssrcs[s.current], true
+		return s.current, true
 	}
 	return 0, false
 }
@@ -64,14 +62,14 @@ func (s *Selector) Pending() (ssrc uint32, ok bool) {
 // Process reports whether pkt of layer i is forwarded, and whether it is the
 // first packet after a switch of layer or source.
 func (s *Selector) Process(i int, pkt *rtp.Packet) (forward, switched bool) {
-	if i < 0 || i >= len(s.ssrcs) {
+	if i < 0 || i >= len(s.seen) {
 		return false, false
 	}
-	s.ssrcs[i], s.seen[i] = pkt.SSRC, true
+	s.seen[i] = true
 	if i != s.target && i != s.current {
 		return false, false
 	}
-	if i == s.current && pkt.SSRC == s.src {
+	if i == s.current && pkt.SSRC == s.ssrc {
 		s.stale = false
 		return true, false
 	}
@@ -81,6 +79,6 @@ func (s *Selector) Process(i int, pkt *rtp.Packet) (forward, switched bool) {
 		}
 		return false, false
 	}
-	s.current, s.src, s.stale = i, pkt.SSRC, false
+	s.current, s.ssrc, s.stale = i, pkt.SSRC, false
 	return true, true
 }
