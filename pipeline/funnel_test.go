@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 func TestFunnelMergesItsInputs(t *testing.T) {

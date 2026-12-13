@@ -10,7 +10,7 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2/moq"
+	"github.com/mengelbart/mrtp/moq"
 	"github.com/quic-go/quic-go"
 )
 

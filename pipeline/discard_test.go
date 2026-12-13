@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 func TestDiscardCountsAndReleases(t *testing.T) {

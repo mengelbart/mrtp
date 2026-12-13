@@ -3,7 +3,7 @@ package webrtc
 import (
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 func TestFramePolicy(t *testing.T) {

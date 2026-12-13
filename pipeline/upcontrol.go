@@ -3,7 +3,7 @@ package pipeline
 import (
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // UpControl passes control events on to the upstream of an element. Embedding

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 func TestPumpDrivesPullIntoPush(t *testing.T) {

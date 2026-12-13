@@ -8,11 +8,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/element/fake"
-	"github.com/mengelbart/mrtp/v2/element/mediafile"
-	"github.com/mengelbart/mrtp/v2/moq"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/element/fake"
+	"github.com/mengelbart/mrtp/element/mediafile"
+	"github.com/mengelbart/mrtp/moq"
+	"github.com/mengelbart/mrtp/pipeline"
 	"github.com/mengelbart/syncodec"
 	"github.com/quic-go/quic-go"
 )

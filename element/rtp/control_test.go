@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 type controlRecorder struct{ got []mrtp.ControlEvent }

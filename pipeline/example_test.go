@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 // source is a push source of a few chunks. A source that produces on its own is

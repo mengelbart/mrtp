@@ -7,8 +7,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 // recorder is an upstream that records its control events.

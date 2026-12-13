@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 var (

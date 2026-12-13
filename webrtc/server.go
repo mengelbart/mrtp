@@ -31,9 +31,9 @@ import (
 	"time"
 
 	"github.com/mengelbart/cca/rtpcc"
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/mrtp/v2/relay"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
+	"github.com/mengelbart/mrtp/relay"
 	"github.com/mengelbart/rtc/transport"
 	"golang.org/x/net/websocket"
 )

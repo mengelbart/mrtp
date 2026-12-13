@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 // layerChange is the [pipeline.FormatChangeError] of a layer other than the

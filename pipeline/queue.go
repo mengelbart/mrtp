@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // Policy is a queue's pacing and drop behaviour. The payload type is format

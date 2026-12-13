@@ -3,7 +3,7 @@ package webrtc
 import (
 	"time"
 
-	"github.com/mengelbart/mrtp/v2/relay"
+	"github.com/mengelbart/mrtp/relay"
 	"github.com/mengelbart/rtc/jsep"
 	"github.com/mengelbart/rtc/media/keyframe"
 )

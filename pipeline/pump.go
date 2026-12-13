@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // Pump drives a pulling upstream into a pushing downstream. It buffers nothing,

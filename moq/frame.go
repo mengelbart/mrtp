@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 // Objects of mrtp research clients carry one encoded frame each, behind a

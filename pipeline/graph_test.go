@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 func TestGraphRunsAPushSegment(t *testing.T) {

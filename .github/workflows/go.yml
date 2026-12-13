@@ -3,7 +3,6 @@ on:
     branches:
       - master
       - main
-      - v2
   pull_request:
 
 env:
@@ -17,7 +16,7 @@ jobs:
     - uses: actions/checkout@v6
     - uses: actions/setup-go@v6
       with:
-        go-version-file: v2/go.mod
+        go-version-file: go.mod
         cache: false
     - name: Install golangci-lint
       uses: golangci/golangci-lint-action@v9
@@ -26,7 +25,7 @@ jobs:
         install-only: true
     - name: golangci-lint
       run: |
-        for mod in $(find v2 -name go.mod -exec dirname {} \;); do
+        for mod in $(find . -name go.mod -exec dirname {} \;); do
           echo "::group::$mod"
           (cd "$mod" && golangci-lint run ./...)
           echo "::endgroup::"
@@ -38,11 +37,11 @@ jobs:
     - uses: actions/checkout@v6
     - uses: actions/setup-go@v6
       with:
-        go-version-file: v2/go.mod
-        cache-dependency-path: v2/**/go.sum
+        go-version-file: go.mod
+        cache-dependency-path: "**/go.sum"
     - name: Build and test
       run: |
-        for mod in $(find v2 -name go.mod -exec dirname {} \;); do
+        for mod in $(find . -name go.mod -exec dirname {} \;); do
           echo "::group::$mod"
           (cd "$mod" && go build -v ./... && go test -v ./...)
           echo "::endgroup::"

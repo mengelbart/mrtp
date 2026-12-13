@@ -3,7 +3,7 @@ package relay
 import (
 	"slices"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // TrackName identifies a track, with MoQ naming. WebRTC tracks map to

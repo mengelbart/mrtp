@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 )
 
 // framePolicy is the cache policy of encoded frames of one layer. A keyframe

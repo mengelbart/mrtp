@@ -3,7 +3,7 @@ package pipeline
 import (
 	"sync/atomic"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // Discard is a push sink that releases every packet it is written and counts

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/relay"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/relay"
 	"github.com/mengelbart/rtc/jsep"
 	"github.com/mengelbart/rtc/media/pacer"
 	"github.com/mengelbart/rtc/transport"

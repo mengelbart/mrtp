@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // ErrFormatChanged is wrapped by the error a [CacheCursor] returns when it

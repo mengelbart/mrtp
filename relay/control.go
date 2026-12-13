@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // defaultKeyframeInterval is Config.KeyframeInterval if that is zero.

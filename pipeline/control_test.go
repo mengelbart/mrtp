@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // controlled is a counter that records the control events it handles.

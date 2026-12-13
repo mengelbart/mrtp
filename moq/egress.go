@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/mengelbart/moqtransport"
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 	"github.com/quic-go/quic-go"
 )
 

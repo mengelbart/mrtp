@@ -1,4 +1,4 @@
-module github.com/mengelbart/mrtp/v2
+module github.com/mengelbart/mrtp
 
 go 1.27
 

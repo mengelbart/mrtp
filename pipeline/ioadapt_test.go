@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // chunkBytes is where a data chunk keeps its buffer.

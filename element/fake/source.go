@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/pipeline"
 	"github.com/mengelbart/syncodec"
 )
 

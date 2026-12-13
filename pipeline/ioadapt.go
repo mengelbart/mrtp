@@ -6,7 +6,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // SinkFromWriter makes an io.WriteCloser the end of a graph, one packet per

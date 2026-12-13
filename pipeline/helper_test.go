@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // payload is a stand-in for a media payload: a number to check ordering with

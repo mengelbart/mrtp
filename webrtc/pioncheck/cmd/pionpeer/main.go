@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	mwebrtc "github.com/mengelbart/mrtp/v2/webrtc"
+	mwebrtc "github.com/mengelbart/mrtp/webrtc"
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtp"

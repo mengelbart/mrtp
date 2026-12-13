@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/moq"
-	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/mrtp/v2/relay"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/moq"
+	"github.com/mengelbart/mrtp/pipeline"
+	"github.com/mengelbart/mrtp/relay"
 	"github.com/quic-go/quic-go"
 )
 

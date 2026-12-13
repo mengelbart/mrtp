@@ -7,7 +7,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // A Selector chooses which of a scheduler's inputs supplies the next packet.

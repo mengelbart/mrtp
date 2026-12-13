@@ -1,10 +1,10 @@
-module github.com/mengelbart/mrtp/v2/webrtc/pioncheck
+module github.com/mengelbart/mrtp/webrtc/pioncheck
 
 go 1.27
 
 require (
 	github.com/mengelbart/cca v0.0.0-20261212112729-6a1ea9a66b51
-	github.com/mengelbart/mrtp/v2 v2.0.0
+	github.com/mengelbart/mrtp v0.0.0-00010101000000-000000000000
 	github.com/mengelbart/rtc v0.0.0-20261213184758-0bf03b381357
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/interceptor v0.1.51
@@ -43,6 +43,6 @@ require (
 	golang.org/x/time v0.14.0 // indirect
 )
 
-replace github.com/mengelbart/mrtp/v2 => ../..
+replace github.com/mengelbart/mrtp => ../..
 
 replace github.com/quic-go/quic-go => github.com/mengelbart/quic-go v0.7.1-0.20261210113825-490e6f603088

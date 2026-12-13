@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // Funnel merges N push inputs into one push output. Input returns a fresh sink

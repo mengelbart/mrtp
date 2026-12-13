@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp"
 )
 
 // An Edge is one connection between two elements, upstream first.

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/mrtp/v2/webrtc/internal/forward"
+	"github.com/mengelbart/mrtp/pipeline"
+	"github.com/mengelbart/mrtp/webrtc/internal/forward"
 )
 
 func timeoutCtx() (context.Context, context.CancelFunc) {

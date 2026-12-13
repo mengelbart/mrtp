@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/moq"
-	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/mrtp/v2/relay"
-	mwebrtc "github.com/mengelbart/mrtp/v2/webrtc"
+	"github.com/mengelbart/mrtp"
+	"github.com/mengelbart/mrtp/moq"
+	"github.com/mengelbart/mrtp/pipeline"
+	"github.com/mengelbart/mrtp/relay"
+	mwebrtc "github.com/mengelbart/mrtp/webrtc"
 	"github.com/mengelbart/rtc/transport"
 	"github.com/quic-go/quic-go"
 )
