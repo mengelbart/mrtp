@@ -14,8 +14,8 @@ github.com/mengelbart/quic-go v0.7.1-0.20261210113825-490e6f603088 h1:nA9oHUxYDU
 github.com/mengelbart/quic-go v0.7.1-0.20261210113825-490e6f603088/go.mod h1:SzxOonlbbEas56GGUO2Dyl9fX/jv+p2yYTMY8uEL2FE=
 github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d h1:IRqIvzzakJKGJfTitqAqfIetzVneoBPvtHFG9xeAQKw=
 github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d/go.mod h1:hgiTq75XXwOFJlusVaHmql9gBvxnQYStz8+whoHsh6k=
-github.com/mengelbart/webrtc-go v0.0.0-20261212160733-8a9b1a3d0675 h1:02TzM3QIVmfxlitFowdmhaaxwW2tHZxdPg+p3jELS6Y=
-github.com/mengelbart/webrtc-go v0.0.0-20261212160733-8a9b1a3d0675/go.mod h1:M/fJWqtW1opJMlUWNa4G7YREcI18dTRr+DQM3lpMtto=
+github.com/mengelbart/webrtc-go v0.0.0-20261213171233-560d880eab0f h1:AlcjOzQw89XYW+WY5OzzuKz+QGa+zXdmDQOlx+2ct3U=
+github.com/mengelbart/webrtc-go v0.0.0-20261213171233-560d880eab0f/go.mod h1:M/fJWqtW1opJMlUWNa4G7YREcI18dTRr+DQM3lpMtto=
 github.com/pion/dtls/v3 v3.1.16 h1:xZgZsNO24nM3wNGHvmKCt/6J6nwy6KORjFY0YlQGDdA=
 github.com/pion/dtls/v3 v3.1.16/go.mod h1:iKFQNYrjsN2TiA2YKKMqB9MOZaFpjFULBI/A4sW0eyc=
 github.com/pion/dtls/v4 v4.0.3 h1:FKn9RxeqeM14QSApg01ScT53cDzNz/NKaxdPHltZan0=

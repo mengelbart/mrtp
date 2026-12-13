@@ -13,11 +13,11 @@ import (
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/mrtp/v2/webrtc/internal/forward"
 	"github.com/mengelbart/webrtc-go/jsep"
 	"github.com/mengelbart/webrtc-go/media/keyframe"
 	"github.com/mengelbart/webrtc-go/media/nack"
 	"github.com/mengelbart/webrtc-go/media/pacer"
+	"github.com/mengelbart/webrtc-go/media/rewrite"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
@@ -66,7 +66,7 @@ type downTrack struct {
 	lastRequest time.Time
 	// responder is nil for audio.
 	responder *nack.Responder
-	rw        *forward.Rewriter
+	rw        *rewrite.Rewriter
 	// upSince is when the budget started to fit a higher layer, zero while
 	// it does not.
 	upSince time.Time
@@ -87,7 +87,7 @@ func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTra
 		rtxPT:   oc.rtxPT,
 		video:   t.kind == jsep.KindVideo,
 	}
-	d.rw = forward.NewRewriter(d.ssrc, t.codec.ClockRate)
+	d.rw = rewrite.New(d.ssrc, t.codec.ClockRate)
 	return d
 }
 
@@ -210,7 +210,7 @@ func (d *downTrack) writeLocked(pkt *rtp.Packet, now time.Time) (need bool, err 
 			d.sub.client.log.Debug("layer switch", "track", d.info.name, "ssrc", pkt.SSRC)
 		}
 		d.src, d.hasSrc = pkt.SSRC, true
-		d.rw.Switch(pkt.SSRC)
+		d.rw.SwitchTo(pkt.SSRC)
 	}
 	h := rtp.Header{
 		Version:        2,

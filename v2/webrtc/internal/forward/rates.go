@@ -1,3 +1,4 @@
+// Package forward measures per-layer rates for RTP forwarding.
 package forward
 
 import (
