@@ -3,6 +3,7 @@ package moq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -30,10 +31,19 @@ type Object struct {
 	Group uint64
 }
 
-// Objects is the format of the objects in a track cache.
-type Objects struct{}
+// Objects is the format of the objects in a track cache. Codec is the codec
+// that the frames in the objects carry, once known.
+type Objects struct {
+	Codec    mrtp.Codec
+	HasCodec bool
+}
 
-func (Objects) String() string { return "moq objects" }
+func (o Objects) String() string {
+	if !o.HasCodec {
+		return "moq objects"
+	}
+	return fmt.Sprintf("moq objects %v", o.Codec)
+}
 
 type objectPolicy struct{}
 
@@ -110,6 +120,10 @@ func (e *egress) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}
+	}
+	// A subscriber with no group to start at asks the publisher for a keyframe.
+	if _, ok := e.cur.Latest(); !ok {
+		_ = e.cur.Control(mrtp.KeyFrameRequest{})
 	}
 	for {
 		p, ent, err := e.cur.Next(ctx)

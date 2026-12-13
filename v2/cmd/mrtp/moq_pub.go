@@ -89,6 +89,9 @@ func runMoQPub(ctx context.Context, args []string) error {
 	if err := g.Connect(src, sink); err != nil {
 		return err
 	}
+	if err := pub.Announce(dialCtx); err != nil {
+		return err
+	}
 	g.Terminal(terminal)
 	slog.Info("publishing", "namespace", *namespace, "track", *track, "source", *source)
 	err = g.Run(ctx)

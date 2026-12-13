@@ -31,6 +31,7 @@ func runRelay(ctx context.Context, args []string) error {
 	maxDelay := fs.Duration("max-delay", 500*time.Millisecond, "delay budget of an object on egress, 0 disables dropping groups")
 	cacheGroups := fs.Int("cache-groups", 2, "groups cached per track")
 	idle := fs.Duration("idle-timeout", time.Minute, "end sessions without activity for this long, 0 disables it")
+	autoSubscribe := fs.String("moq-auto-subscribe", "video", "comma-separated track names the relay subscribes to when a MoQ publisher announces a namespace, empty disables it")
 	var qf quicFlags
 	qf.register(fs, false)
 	var wf webrtcFlags
@@ -44,9 +45,10 @@ func runRelay(ctx context.Context, args []string) error {
 	r := relay.New(relay.Config{IdleTimeout: *idle})
 	defer func() { _ = r.Close() }()
 	srv, err := moq.NewServer(moq.ServerConfig{
-		Relay:  r,
-		Cache:  pipeline.CacheConfig{MaxGroups: *cacheGroups},
-		Egress: moq.EgressConfig{MaxDelay: *maxDelay},
+		Relay:         r,
+		Cache:         pipeline.CacheConfig{MaxGroups: *cacheGroups},
+		Egress:        moq.EgressConfig{MaxDelay: *maxDelay},
+		AutoSubscribe: splitList(*autoSubscribe),
 	})
 	if err != nil {
 		return err
@@ -157,4 +159,15 @@ func newRTPController(name string) (rtpcc.NewControllerFunc, error) {
 		c, _ := registry.New(name, cfg)
 		return c
 	}, nil
+}
+
+// splitList splits a comma-separated list, ignoring empty elements.
+func splitList(s string) []string {
+	var out []string
+	for e := range strings.SplitSeq(s, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }

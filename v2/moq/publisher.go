@@ -42,7 +42,8 @@ type Publisher struct {
 	tracks map[string]*TrackSink
 }
 
-// NewPublisher runs a MoQ client session on qc and announces namespace.
+// NewPublisher runs a MoQ client session on qc for the tracks of namespace.
+// Announce makes them available, so create the tracks before it.
 func NewPublisher(ctx context.Context, qc *quic.Conn, namespace []string, cfg PublisherConfig) (*Publisher, error) {
 	if cfg.RateInterval <= 0 {
 		cfg.RateInterval = 100 * time.Millisecond
@@ -67,11 +68,17 @@ func NewPublisher(ctx context.Context, qc *quic.Conn, namespace []string, cfg Pu
 		_ = qc.CloseWithError(0, "")
 		return nil, err
 	}
-	if err := p.ms.Announce(ctx, namespace); err != nil {
-		_ = p.Close()
-		return nil, err
-	}
 	return p, nil
+}
+
+// Announce announces the namespace to the peer. A relay that subscribes to
+// tracks on announcement finds the tracks created before.
+func (p *Publisher) Announce(ctx context.Context) error {
+	if err := p.ms.Announce(ctx, p.namespace); err != nil {
+		_ = p.Close()
+		return err
+	}
+	return nil
 }
 
 func rejectAll(w moqtransport.ResponseWriter, _ *moqtransport.Message) {

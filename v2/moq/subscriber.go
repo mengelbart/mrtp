@@ -54,6 +54,18 @@ func (s *Subscriber) handle(w moqtransport.ResponseWriter, m *moqtransport.Messa
 	}
 }
 
+// SubscribeAnnouncements subscribes to the announcements under prefix.
+func (s *Subscriber) SubscribeAnnouncements(ctx context.Context, prefix []string) error {
+	return s.ms.SubscribeAnnouncements(ctx, prefix)
+}
+
+// IsAnnounced reports whether namespace is currently announced.
+func (s *Subscriber) IsAnnounced(namespace []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.announced, func(ns []string) bool { return slices.Equal(ns, namespace) })
+}
+
 // WaitAnnounced subscribes to the announcements under namespace's prefix and
 // waits until namespace is announced.
 func (s *Subscriber) WaitAnnounced(ctx context.Context, namespace []string) error {
@@ -83,10 +95,7 @@ func (s *Subscriber) Subscribe(ctx context.Context, namespace []string, name str
 	if err != nil {
 		return nil, err
 	}
-	return &TrackSource{
-		rt:          rt,
-		VideoFormat: mrtp.EncodedVideo{Codec: mrtp.Fake},
-	}, nil
+	return &TrackSource{rt: rt}, nil
 }
 
 // Close ends the session.
@@ -110,20 +119,51 @@ type FrameInfo struct {
 // TrackSource is a pipeline source of the frames of one subscribed track. It
 // passes on the objects of the newest group only, in order, and drops a
 // group from its first missing object.
+//
+// The codec comes from the keyframes of the stream. Call WaitFormat before
+// the source is wired into a graph, so that its format is known. A keyframe
+// with another codec later renegotiates the downstream sink.
 type TrackSource struct {
 	rt   *moqtransport.RemoteTrack
 	down mrtp.Sink[mrtp.EncodedFrame]
 
-	// VideoFormat is what the source reports as its format, since the
-	// wire carries no codec. Subscribe sets the fake codec.
-	VideoFormat mrtp.EncodedVideo
+	format *mrtp.EncodedVideo
+	// told is the format that the downstream sink was negotiated with.
+	told *mrtp.EncodedVideo
+	// pending are the objects WaitFormat read, which Run handles first.
+	pending []*moqtransport.Object
+
 	// OnFrame, if set, is called for every received object.
 	OnFrame func(FrameInfo)
 }
 
-// Format implements mrtp.Source.
+// WaitFormat reads objects until a keyframe tells the codec of the stream, and
+// returns it. Run handles those objects afterwards.
+func (t *TrackSource) WaitFormat(ctx context.Context) (mrtp.EncodedVideo, error) {
+	for t.format == nil {
+		o, err := t.rt.ReadObject(ctx)
+		if o == nil {
+			if err == nil {
+				err = errors.New("moq: track ended before its codec was known")
+			}
+			return mrtp.EncodedVideo{}, err
+		}
+		t.pending = append(t.pending, o)
+		if h, err := parseFrame(o.Payload); err == nil && h.hasCodec {
+			t.format = &mrtp.EncodedVideo{Codec: h.codec}
+		}
+	}
+	return *t.format, nil
+}
+
+// Format implements mrtp.Source. It is nil until the codec is known.
 func (t *TrackSource) Format() mrtp.Format {
-	return t.VideoFormat
+	if t.format == nil {
+		return nil
+	}
+	f := *t.format
+	t.told = &f
+	return f
 }
 
 // Connect implements mrtp.Source.
@@ -147,20 +187,13 @@ func (t *TrackSource) Run(ctx context.Context) error {
 		started bool
 		broken  bool
 	)
-	for {
-		// After SUBSCRIBE_DONE, ReadObject returns the buffered objects
-		// with a non-nil error, then nil with the cause.
-		o, err := t.rt.ReadObject(ctx)
-		if o == nil {
-			if _, ok := errors.AsType[*moqtransport.ErrSubscribeDone](err); ok {
-				return t.down.EndOfStream()
-			}
-			return err
-		}
-		received := time.Now()
+	handle := func(o *moqtransport.Object, received time.Time) error {
 		h, err := parseFrame(o.Payload)
 		if err != nil {
 			return err
+		}
+		if h.hasCodec && (t.format == nil || h.codec != t.format.Codec) {
+			t.format = &mrtp.EncodedVideo{Codec: h.codec}
 		}
 		drop := true
 		if !started || o.GroupID >= group {
@@ -185,12 +218,37 @@ func (t *TrackSource) Run(ctx context.Context) error {
 				Dropped:  drop,
 			})
 		}
-		if drop {
-			continue
+		if drop || t.format == nil {
+			return nil
+		}
+		if t.told == nil || *t.told != *t.format {
+			f := *t.format
+			if err := t.down.Negotiate(f); err != nil {
+				return err
+			}
+			t.told = &f
 		}
 		p := framePool.Get()
 		fillFrame(p.Value(), h, o.GroupID, o.ObjectID, received)
-		if err := t.down.Write(p); err != nil {
+		return t.down.Write(p)
+	}
+	for _, o := range t.pending {
+		if err := handle(o, time.Now()); err != nil {
+			return err
+		}
+	}
+	t.pending = nil
+	for {
+		// After SUBSCRIBE_DONE, ReadObject returns the buffered objects
+		// with a non-nil error, then nil with the cause.
+		o, err := t.rt.ReadObject(ctx)
+		if o == nil {
+			if _, ok := errors.AsType[*moqtransport.ErrSubscribeDone](err); ok {
+				return t.down.EndOfStream()
+			}
+			return err
+		}
+		if err := handle(o, time.Now()); err != nil {
 			return err
 		}
 	}

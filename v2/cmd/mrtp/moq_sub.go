@@ -23,7 +23,6 @@ func runMoQSub(ctx context.Context, args []string) error {
 	namespace := fs.String("namespace", "mrtp", "track namespace, tuple elements separated by /")
 	track := fs.String("track", "video", "track name")
 	ivf := fs.String("ivf", "", "write the frames to this IVF file")
-	codecName := fs.String("codec", "vp8", "codec of the track, for the IVF file")
 	frameLog := fs.String("frame-log", "", "write one JSON line per received object to this file, - for stdout")
 	var qf quicFlags
 	qf.register(fs, true)
@@ -48,7 +47,11 @@ func runMoQSub(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("subscribed", "namespace", *namespace, "track", *track)
+	format, err := src.WaitFormat(dialCtx)
+	if err != nil {
+		return err
+	}
+	slog.Info("subscribed", "namespace", *namespace, "track", *track, "codec", format.Codec)
 
 	if *frameLog != "" {
 		var w io.Writer = os.Stdout
@@ -66,11 +69,6 @@ func runMoQSub(ctx context.Context, args []string) error {
 
 	var sink mrtp.Sink[mrtp.EncodedFrame] = discard{}
 	if *ivf != "" {
-		codec, err := mrtp.NewCodec(*codecName)
-		if err != nil {
-			return err
-		}
-		src.VideoFormat = mrtp.EncodedVideo{Codec: codec}
 		f, err := os.Create(*ivf)
 		if err != nil {
 			return err

@@ -38,6 +38,11 @@ type ServerConfig struct {
 	// RateFactor scales the pacing rate to the media rate, for the framing
 	// overhead. Default 0.95.
 	RateFactor float64
+	// AutoSubscribe names the tracks that the server subscribes to as soon
+	// as a publisher announces a namespace, so that other protocols see
+	// them in the relay without a MoQ subscriber asking first. Failures are
+	// ignored.
+	AutoSubscribe []string
 	// Logger defaults to slog.Default.
 	Logger *slog.Logger
 }
@@ -56,6 +61,14 @@ type Server struct {
 	// prefixes maps each session to its announcement subscriptions.
 	prefixes map[*serverSession][][]string
 	tracks   map[relay.TrackName]*serverTrack
+	// local counts the tracks that other protocols publish in the relay, by
+	// namespace key. The server announces each namespace with a track.
+	local map[string]*localNamespace
+}
+
+type localNamespace struct {
+	ns     []string
+	tracks int
 }
 
 // serverTrack is a track the relay subscribed to at its publisher.
@@ -65,6 +78,23 @@ type serverTrack struct {
 	err   error
 	track *relay.Track
 	cache *pipeline.Cache[Object]
+
+	// codecReady is closed once a keyframe told the codec of the stream.
+	codecReady chan struct{}
+	mu         sync.Mutex
+	codec      mrtp.Codec
+	hasCodec   bool
+}
+
+// setCodec records the codec of the stream.
+func (t *serverTrack) setCodec(c mrtp.Codec) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.codec = c
+	if !t.hasCodec {
+		t.hasCodec = true
+		close(t.codecReady)
+	}
 }
 
 // NewServer returns a Server over cfg.Relay.
@@ -91,14 +121,25 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		announced: map[string]*serverSession{},
 		prefixes:  map[*serverSession][][]string{},
 		tracks:    map[relay.TrackName]*serverTrack{},
+		local:     map[string]*localNamespace{},
 	}
 	relay.AddConverter(cfg.Relay, relay.Converter[mrtp.EncodedFrame, Object]{Build: srv.framesToObjects})
+	relay.AddConverter(cfg.Relay, relay.Converter[Object, mrtp.EncodedFrame]{Build: srv.objectsToFrames})
+	cfg.Relay.OnTrack(srv.onTrack)
 	return srv, nil
 }
 
 // framesToObjects derives the object cache of a track from its frame cache.
+// The cache starts with the codec of the frames.
 func (s *Server) framesToObjects(_ int, cur *pipeline.CacheCursor[mrtp.EncodedFrame]) (*pipeline.Graph, *pipeline.Cache[Object], error) {
+	v, ok := cur.Format().(mrtp.EncodedVideo)
+	if !ok {
+		return nil, nil, fmt.Errorf("moq: frame cache has format %v", cur.Format())
+	}
 	cache := newObjectCache(s.cfg.Cache)
+	if err := cache.Negotiate(Objects{Codec: v.Codec, HasCodec: true}); err != nil {
+		return nil, nil, err
+	}
 	pump := pipeline.NewPump[mrtp.EncodedFrame]()
 	m := NewFrameToObject()
 	g := pipeline.NewGraph()
@@ -106,6 +147,91 @@ func (s *Server) framesToObjects(_ int, cur *pipeline.CacheCursor[mrtp.EncodedFr
 		return nil, nil, err
 	}
 	return g, cache, nil
+}
+
+var errNoCodec = errors.New("moq: codec of the track is not known yet")
+
+// objectsToFrames derives the frame cache of a MoQ-ingested track from its
+// object cache. The cache starts with the codec of the objects'
+// format, which is known once a keyframe arrived (see WaitFormat). A codec
+// change ends the object group's format, so the relay builds a new cache at
+// the group of the new codec.
+func (s *Server) objectsToFrames(layer int, cur *pipeline.CacheCursor[Object]) (*pipeline.Graph, *pipeline.Cache[mrtp.EncodedFrame], error) {
+	of, ok := cur.Format().(Objects)
+	if !ok || !of.HasCodec {
+		return nil, nil, errNoCodec
+	}
+	cache := relay.NewFrameCache(s.cfg.Cache, layer)
+	if err := cache.Negotiate(mrtp.EncodedVideo{Codec: of.Codec}); err != nil {
+		return nil, nil, err
+	}
+	pump := pipeline.NewPump[Object]()
+	m := NewObjectToFrame(of.Codec)
+	g := pipeline.NewGraph()
+	if err := errors.Join(g.Attach(cur, pump), g.Connect(pump, m), g.Connect[mrtp.EncodedFrame](m, cache)); err != nil {
+		return nil, nil, err
+	}
+	return g, cache, nil
+}
+
+// WaitFormat returns the format of the frames of a track that the server
+// ingested from a MoQ publisher, once a keyframe told its codec. Other
+// protocols call it before subscribing to the track's frames.
+func (s *Server) WaitFormat(ctx context.Context, name relay.TrackName) (mrtp.EncodedVideo, error) {
+	s.mu.Lock()
+	t := s.tracks[name]
+	s.mu.Unlock()
+	if t == nil {
+		return mrtp.EncodedVideo{}, errNoTrack
+	}
+	select {
+	case <-t.ready:
+	case <-ctx.Done():
+		return mrtp.EncodedVideo{}, context.Cause(ctx)
+	}
+	if t.err != nil {
+		return mrtp.EncodedVideo{}, t.err
+	}
+	select {
+	case <-t.codecReady:
+	case <-t.track.Done():
+		return mrtp.EncodedVideo{}, relay.ErrUnpublished
+	case <-ctx.Done():
+		return mrtp.EncodedVideo{}, context.Cause(ctx)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return mrtp.EncodedVideo{Codec: t.codec}, nil
+}
+
+// onTrack announces the namespace of a track that another protocol published
+// to the sessions that subscribed to it, and unannounces it with its last
+// track.
+func (s *Server) onTrack(t *relay.Track, published bool) {
+	if t.Publisher().Protocol() == Protocol || t.Name().Namespace == "" {
+		return
+	}
+	ns := strings.Split(t.Name().Namespace, "/")
+	key := nsKey(ns)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.local[key]
+	if published {
+		if l == nil {
+			l = &localNamespace{ns: ns}
+			s.local[key] = l
+			s.forwardLocked(ns, true)
+		}
+		l.tracks++
+		return
+	}
+	if l == nil {
+		return
+	}
+	if l.tracks--; l.tracks == 0 {
+		delete(s.local, key)
+		s.forwardLocked(ns, false)
+	}
 }
 
 // Serve accepts connections from l until ctx ends or l fails, serving each on
@@ -199,13 +325,24 @@ func (s *Server) forwardLocked(ns []string, announce bool) {
 			if announce {
 				err = sub.ms.Announce(ctx, ns)
 			} else {
-				err = sub.ms.Unannounce(ctx, ns)
+				err = unannounce(ctx, sub.ms, ns)
 			}
 			if err != nil {
 				sub.log.Debug("forwarding announcement failed", "namespace", ns, "announce", announce, "err", err)
 			}
 		}()
 	}
+}
+
+// unannounce sends UNANNOUNCE for ns. moqtransport v0.5.0 returns its
+// unknown-namespace error for an announced namespace after forgetting it, and
+// sends the message only on the next call.
+func unannounce(ctx context.Context, ms *moqtransport.Session, ns []string) error {
+	err := ms.Unannounce(ctx, ns)
+	if err != nil && err.Error() == "unknown announcement namespace" {
+		err = ms.Unannounce(ctx, ns)
+	}
+	return err
 }
 
 // track returns the relay's track for name, subscribing to its publisher on
@@ -220,7 +357,7 @@ func (s *Server) track(ctx context.Context, ns []string, name string) (*serverTr
 			s.mu.Unlock()
 			return nil, errNoTrack
 		}
-		t = &serverTrack{ready: make(chan struct{})}
+		t = &serverTrack{ready: make(chan struct{}), codecReady: make(chan struct{})}
 		s.tracks[tn] = t
 		go s.subscribeUpstream(pub, tn, ns, t)
 	}
@@ -277,7 +414,7 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 		<-track.Done()
 		cancel()
 	}()
-	err = ingest(ctx, rt, t.cache, pub.rs.Touch)
+	err = ingest(ctx, rt, t.cache, pub.rs.Touch, t.setCodec)
 	cancel()
 	track.Unpublish()
 	t.cache.Close()
@@ -291,12 +428,20 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 }
 
 // ingest appends the objects of rt to c until ctx or the subscription ends.
-// touch is called at most once a second while objects arrive.
-func ingest(ctx context.Context, rt *moqtransport.RemoteTrack, c *pipeline.Cache[Object], touch func()) error {
+// touch is called at most once a second while objects arrive. A keyframe that
+// carries another codec than the cache's format negotiates the cache with it
+// before its group is stored, and is reported to onCodec.
+func ingest(ctx context.Context, rt *moqtransport.RemoteTrack, c *pipeline.Cache[Object], touch func(), onCodec func(mrtp.Codec)) error {
 	var touched time.Time
+	var format Objects
 	for {
 		o, err := rt.ReadObject(ctx)
 		if o != nil {
+			if h, perr := parseFrame(o.Payload); perr == nil && h.hasCodec && (!format.HasCodec || h.codec != format.Codec) {
+				format = Objects{Codec: h.codec, HasCodec: true}
+				_ = c.Negotiate(format)
+				onCodec(h.codec)
+			}
 			appendObject(c, o.GroupID, o.ObjectID, o.Payload)
 		}
 		if err != nil {
@@ -335,6 +480,16 @@ func (ss *serverSession) handle(w moqtransport.ResponseWriter, m *moqtransport.M
 		s.mu.Unlock()
 		_ = w.Accept()
 		ss.log.Info("namespace announced", "namespace", m.Namespace)
+		ns := slices.Clone(m.Namespace)
+		for _, name := range s.cfg.AutoSubscribe {
+			go func() {
+				ctx, cancel := context.WithTimeout(ss.rs.Context(), s.cfg.UpstreamTimeout)
+				defer cancel()
+				if _, err := s.track(ctx, ns, name); err != nil {
+					ss.log.Debug("auto subscribe failed", "namespace", ns, "track", name, "err", err)
+				}
+			}()
+		}
 	case moqtransport.MessageUnannounce, moqtransport.MessageAnnounceCancel:
 		key := nsKey(m.Namespace)
 		s.mu.Lock()
@@ -350,6 +505,11 @@ func (ss *serverSession) handle(w moqtransport.ResponseWriter, m *moqtransport.M
 		for key, a := range s.announced {
 			if ns := splitKey(key); a != ss && hasPrefix(ns, m.Namespace) {
 				matching = append(matching, ns)
+			}
+		}
+		for _, l := range s.local {
+			if hasPrefix(l.ns, m.Namespace) {
+				matching = append(matching, l.ns)
 			}
 		}
 		s.mu.Unlock()

@@ -210,6 +210,9 @@ func TestRelayFanOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := pub.Announce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	codec := syncodec.DefaultConfig()
 	for _, o := range []syncodec.Option{
 		syncodec.WithSeed(1),
@@ -340,6 +343,9 @@ func TestRelayIVF(t *testing.T) {
 	t.Cleanup(func() { _ = pub.Close() })
 	track, err := pub.Track("video")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Announce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := os.Open(path)
