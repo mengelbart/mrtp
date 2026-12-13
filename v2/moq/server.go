@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mengelbart/moqtransport"
+	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/quic-go/quic-go"
 )
@@ -24,7 +25,7 @@ const ALPN = "moq-00"
 // ServerConfig configures a Server.
 type ServerConfig struct {
 	Relay  *relay.Relay
-	Cache  CacheConfig
+	Cache  pipeline.CacheConfig
 	Egress EgressConfig
 	// UpstreamTimeout bounds the subscription to a track's publisher,
 	// made by the first subscriber. Default 5s.
@@ -55,7 +56,7 @@ type serverTrack struct {
 	ready chan struct{}
 	err   error
 	track *relay.Track
-	cache *Cache
+	cache *pipeline.Cache[Object]
 }
 
 // NewServer returns a Server over cfg.Relay.
@@ -233,7 +234,7 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 		return
 	}
 	t.track = track
-	t.cache = NewCache(s.cfg.Cache)
+	t.cache = newObjectCache(s.cfg.Cache)
 	close(t.ready)
 
 	pub.log.Info("track published", "track", tn)
@@ -257,12 +258,12 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 
 // ingest appends the objects of rt to c until ctx or the subscription ends.
 // touch is called at most once a second while objects arrive.
-func ingest(ctx context.Context, rt *moqtransport.RemoteTrack, c *Cache, touch func()) error {
+func ingest(ctx context.Context, rt *moqtransport.RemoteTrack, c *pipeline.Cache[Object], touch func()) error {
 	var touched time.Time
 	for {
 		o, err := rt.ReadObject(ctx)
 		if o != nil {
-			c.Append(Object{Group: o.GroupID, ID: o.ObjectID, Payload: o.Payload})
+			appendObject(c, o.GroupID, o.ObjectID, o.Payload)
 		}
 		if err != nil {
 			return err

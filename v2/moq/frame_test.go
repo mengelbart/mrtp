@@ -50,3 +50,18 @@ func TestFrameConfigTruncated(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameRoundTrip(t *testing.T) {
+	sent := time.UnixMicro(1_700_000_000_123_456)
+	in := mrtp.EncodedFrame{Data: []byte("frame"), PTS: 40 * time.Millisecond, Duration: 20 * time.Millisecond, Keyframe: true}
+	h, err := parseFrame(appendFrame(nil, &in, sent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.keyframe || h.pts != in.PTS || h.duration != in.Duration || !h.sent.Equal(sent) || string(h.data) != string(in.Data) {
+		t.Fatalf("round trip mismatch: %+v", h)
+	}
+	if _, err := parseFrame([]byte{0, 0x80}); err == nil {
+		t.Fatal("truncated header parsed")
+	}
+}

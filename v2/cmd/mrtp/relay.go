@@ -16,6 +16,7 @@ import (
 	"github.com/mengelbart/cca/registry"
 	"github.com/mengelbart/cca/rtpcc"
 	"github.com/mengelbart/mrtp/v2/moq"
+	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/mrtp/v2/webrtc"
 	"github.com/mengelbart/webrtc-go/transport"
@@ -44,7 +45,7 @@ func runRelay(ctx context.Context, args []string) error {
 	defer func() { _ = r.Close() }()
 	srv, err := moq.NewServer(moq.ServerConfig{
 		Relay:  r,
-		Cache:  moq.CacheConfig{MaxGroups: *cacheGroups},
+		Cache:  pipeline.CacheConfig{MaxGroups: *cacheGroups},
 		Egress: moq.EgressConfig{MaxDelay: *maxDelay},
 	})
 	if err != nil {

@@ -9,12 +9,13 @@ import (
 
 	"github.com/mengelbart/moqtransport"
 	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/quic-go/quic-go"
 )
 
 // PublisherConfig configures a Publisher.
 type PublisherConfig struct {
-	Cache  CacheConfig
+	Cache  pipeline.CacheConfig
 	Egress EgressConfig
 	// RateInterval is how often a TrackSink reads the connection's pacing
 	// rate and sends it upstream as a TargetBitrate. Default 100ms.
@@ -90,7 +91,7 @@ func (p *Publisher) Track(name string) (*TrackSink, error) {
 	t := &TrackSink{
 		pub:   p,
 		name:  name,
-		cache: NewCache(p.cfg.Cache),
+		cache: newObjectCache(p.cfg.Cache),
 	}
 	p.tracks[name] = t
 	return t, nil
@@ -151,7 +152,7 @@ func (p *Publisher) Close() error {
 type TrackSink struct {
 	pub   *Publisher
 	name  string
-	cache *Cache
+	cache *pipeline.Cache[Object]
 
 	mu      sync.Mutex
 	ups     []mrtp.Controllable
@@ -190,7 +191,7 @@ func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
 		t.group++
 		t.object = 0
 	}
-	o := Object{Group: t.group, ID: t.object, Payload: appendFrame(nil, f, now), Arrival: now}
+	group, id := t.group, t.object
 	t.object++
 	var ups []mrtp.Controllable
 	if now.Sub(t.polled) >= t.pub.cfg.RateInterval {
@@ -199,7 +200,7 @@ func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
 	}
 	t.mu.Unlock()
 
-	t.cache.Append(o)
+	appendObject(t.cache, group, id, appendFrame(nil, f, now))
 	if len(ups) > 0 {
 		if rate := t.pub.targetRate(); rate > 0 {
 			_ = mrtp.ControlAll(ups, mrtp.TargetBitrate{Bps: rate})
@@ -211,7 +212,7 @@ func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
 // EndOfStream implements mrtp.Sink. Subscribers get the rest of the cache,
 // then SUBSCRIBE_DONE.
 func (t *TrackSink) EndOfStream() error {
-	t.cache.Close()
+	_ = t.cache.EndOfStream()
 	t.pub.removeTrack(t)
 	return nil
 }
