@@ -61,7 +61,7 @@ func runRelay(ctx context.Context, args []string) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if wf.http != "" {
-		stop, err := wf.serve(ctx, r, cancel)
+		stop, err := wf.serve(ctx, r, pipeline.CacheConfig{MaxGroups: *cacheGroups}, cancel)
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (f *webrtcFlags) register(fs *flag.FlagSet) {
 
 // serve starts the WebRTC server on r. A failure of the HTTP server cancels
 // ctx. stop shuts the servers down.
-func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cancel context.CancelCauseFunc) (stop func(), err error) {
+func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cache pipeline.CacheConfig, cancel context.CancelCauseFunc) (stop func(), err error) {
 	ctrl, err := newRTPController(f.cc)
 	if err != nil {
 		return nil, err
@@ -118,7 +118,13 @@ func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cancel context.
 			origins = append(origins, s)
 		}
 	}
-	ws, err := webrtc.NewServer(webrtc.Config{Relay: r, Transport: tcfg, Controller: ctrl, Origins: origins})
+	ws, err := webrtc.NewServer(webrtc.Config{
+		Relay:      r,
+		Transport:  tcfg,
+		Controller: ctrl,
+		Cache:      cache,
+		Origins:    origins,
+	})
 	if err != nil {
 		_ = mux.Close()
 		return nil, err

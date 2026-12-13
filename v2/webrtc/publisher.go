@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/mrtp/v2/webrtc/internal/forward"
 	"github.com/mengelbart/webrtc-go/jsep"
@@ -53,12 +54,10 @@ type track struct {
 	id   string
 	mid  string
 	kind jsep.Kind
-	// codec is the publisher's codec, rtxPT its retransmission payload type
-	// or zero.
-	codec jsep.Codec
-	rtxPT uint8
-	kf    keyframe.Codec
-	nack  bool
+	// codecs are the forwardable codecs of the section, the first is the
+	// publisher's preferred one.
+	codecs []trackCodec
+	nack   bool
 	// rids are the layers from the lowest quality up, one empty rid without
 	// simulcast.
 	rids  []string
@@ -66,8 +65,24 @@ type track struct {
 
 	// layers is indexed like rids, nil until a layer's first packet.
 	layers []*layer
+	// current is the codec each layer's cache carries and written tells
+	// whether it holds a packet, both indexed like layers.
+	current []*trackCodec
+	written []bool
+	// caches and policies are the RTP caches of the layers.
+	caches   []*pipeline.Cache[mrtp.RTPPacket]
+	policies []*rtpPolicy
 	// downs is replaced as a whole on change.
 	downs []*downTrack
+}
+
+// trackCodec is a codec a track's publisher may send.
+type trackCodec struct {
+	codec jsep.Codec
+	// rtxPT is the retransmission payload type or zero.
+	rtxPT  uint8
+	kf     keyframe.Codec
+	format mrtp.Format
 }
 
 // layer is one received encoding of a track.
@@ -96,27 +111,34 @@ func newPublisher(c *client, o *publishOffer) (_ *publisher, err error) {
 			}
 		}
 		t := &track{
-			pub:   p,
-			id:    m.trackID(),
-			mid:   m.Mid,
-			kind:  m.Kind,
-			codec: *m.codec,
-			rids:  m.rids(),
+			pub:  p,
+			id:   m.trackID(),
+			mid:  m.Mid,
+			kind: m.Kind,
+			rids: m.rids(),
+		}
+		for _, pc := range m.codecs {
+			tc := trackCodec{codec: *pc.codec, format: rtpFormat(*pc.codec)}
+			if t.kind == jsep.KindVideo {
+				tc.kf = keyframeCodec(tc.codec)
+				if pc.rtx != nil {
+					tc.rtxPT = pc.rtx.PayloadType
+				}
+			}
+			tc.codec.Feedback = nil
+			t.codecs = append(t.codecs, tc)
 		}
 		if t.kind == jsep.KindVideo {
-			t.kf = keyframeCodec(t.codec)
 			t.nack = slices.Contains(m.codec.Feedback, jsep.FeedbackNACK)
-			if m.rtx != nil {
-				t.rtxPT = m.rtx.PayloadType
-			}
 		}
 		t.rates = forward.NewRates(len(t.rids))
 		t.layers = make([]*layer, len(t.rids))
+		t.current = make([]*trackCodec, len(t.rids))
+		t.written = make([]bool, len(t.rids))
 		p.tracks = append(p.tracks, t)
 		for _, s := range m.SSRCs {
 			mids[s.SSRC] = m.Mid
 		}
-		t.codec.Feedback = nil
 	}
 	if len(p.tracks) == 0 {
 		return nil, errors.New("publish offer has no forwardable media")
@@ -138,6 +160,9 @@ func newPublisher(c *client, o *publishOffer) (_ *publisher, err error) {
 			info.Layers = t.rids
 		}
 		if t.rt, err = c.rs.Publish(info); err != nil {
+			return nil, err
+		}
+		if err = t.setCaches(c.srv.cfg.Cache); err != nil {
 			return nil, err
 		}
 	}
@@ -171,11 +196,47 @@ func (p *publisher) close() {
 
 // format returns the relay format of t, nil for codecs mrtp does not name.
 func (t *track) format() mrtp.Format {
-	c, err := mrtp.NewCodec(t.codec.Name)
+	c := t.codecs[0].codec
+	name, err := mrtp.NewCodec(c.Name)
 	if err != nil {
 		return nil
 	}
-	return mrtp.RTP{Codec: c, PayloadType: t.codec.PayloadType, ClockRate: t.codec.ClockRate}
+	return mrtp.RTP{Codec: name, PayloadType: c.PayloadType, ClockRate: c.ClockRate}
+}
+
+// setCaches makes an RTP cache of each layer, carrying the first codec.
+func (t *track) setCaches(cfg pipeline.CacheConfig) error {
+	if t.kind == jsep.KindAudio {
+		cfg.MaxGroups = max(cfg.MaxGroups, audioMinGroups)
+	}
+	for i := range t.rids {
+		pol := newRTPPolicy(t.kind, t.codecs[0].kf)
+		c := pipeline.NewCache(cfg, pol)
+		_ = c.Negotiate(t.codecs[0].format)
+		c.HandleControl(layerControl{t: t, layer: i})
+		if err := relay.SetCache(t.rt, i, c); err != nil {
+			return err
+		}
+		t.caches = append(t.caches, c)
+		t.policies = append(t.policies, pol)
+		t.current[i] = &t.codecs[0]
+	}
+	return nil
+}
+
+// layerControl handles the control events of the subscribers of one layer.
+type layerControl struct {
+	t     *track
+	layer int
+}
+
+// Control implements mrtp.Controllable. A KeyFrameRequest asks the publisher
+// for a keyframe of the layer.
+func (c layerControl) Control(e mrtp.ControlEvent) error {
+	if _, ok := e.(mrtp.KeyFrameRequest); !ok {
+		return mrtp.UnsupportedControl(e)
+	}
+	return c.t.Control(mrtp.KeyFrameRequest{Layer: c.layer})
 }
 
 func (p *publisher) onRTP(in transport.Packet) {
@@ -194,19 +255,64 @@ func (p *publisher) onRTP(in transport.Packet) {
 	if touch {
 		p.touched = now
 	}
-	t, i, pkt, ok := p.receive(pkt, len(in.Data), now)
+	rx, ok := p.receive(pkt, len(in.Data), now)
 	var downs []*downTrack
 	if ok {
-		downs = t.downs
+		downs = rx.t.downs
 	}
 	p.mu.Unlock()
 
 	if touch {
 		p.client.rs.Touch()
 	}
-	for _, d := range downs {
-		d.forward(i, pkt, now)
+	if !ok {
+		return
 	}
+	p.write(rx)
+	for _, d := range downs {
+		d.forward(rx.layer, rx.pkt, now)
+	}
+}
+
+// received is a packet attributed to a layer of a track.
+type received struct {
+	t     *track
+	layer int
+	pkt   *rtp.Packet
+	codec *trackCodec
+	// negotiate is set if the layer's cache has to switch to codec.
+	negotiate bool
+	// seed is set if the packet starts a group of the cache on its own.
+	seed bool
+	// restart is set if the packet's source is new on the layer.
+	restart bool
+}
+
+// write puts a received packet into the cache of its layer.
+func (p *publisher) write(rx received) {
+	t, i := rx.t, rx.layer
+	pkt := rtpPool.Get()
+	size := rx.pkt.MarshalSize()
+	buf := slices.Grow(pkt.Value().Data[:0], size)[:size]
+	n, err := rx.pkt.MarshalTo(buf)
+	if err != nil {
+		pkt.Release()
+		p.client.log.Debug("marshal RTP", "err", err)
+		return
+	}
+	pkt.Value().Data = buf[:n]
+	if rx.negotiate {
+		t.policies[i].SetCodec(rx.codec.kf)
+		_ = t.caches[i].Negotiate(rx.codec.format)
+		p.client.log.Info("codec change", "track", t.id, "rid", t.rids[i], "codec", rx.codec.codec.Name)
+	}
+	switch {
+	case rx.seed:
+		t.policies[i].Seed(pkt.Value())
+	case rx.restart:
+		t.policies[i].Restart()
+	}
+	_ = t.caches[i].Write(pkt)
 }
 
 // upstreams returns the tracks of p for subscribers.
@@ -221,8 +327,9 @@ func (p *publisher) upstreams() []upstream {
 // receive attributes pkt to a track and layer and restores retransmissions
 // to the original packet. ok is false for packets that are not forwarded.
 // The caller holds p.mu.
-func (p *publisher) receive(pkt *rtp.Packet, size int, now time.Time) (t *track, i int, out *rtp.Packet, ok bool) {
+func (p *publisher) receive(pkt *rtp.Packet, size int, now time.Time) (rx received, ok bool) {
 	s, _ := p.resolver.Resolve(&pkt.Header)
+	var t *track
 	for _, x := range p.tracks {
 		if x.mid == s.MID {
 			t = x
@@ -233,47 +340,71 @@ func (p *publisher) receive(pkt *rtp.Packet, size int, now time.Time) (t *track,
 			p.unknown[pkt.SSRC] = true
 			p.client.log.Warn("RTP stream of no track", "ssrc", pkt.SSRC, "mid", s.MID)
 		}
-		return nil, 0, nil, false
+		return received{}, false
 	}
-	if i = slices.Index(t.rids, s.RID); i < 0 {
+	i := slices.Index(t.rids, s.RID)
+	if i < 0 {
 		if len(t.rids) > 1 || s.RID != "" {
 			if !p.unknown[pkt.SSRC] {
 				p.unknown[pkt.SSRC] = true
 				p.client.log.Warn("RTP stream of no layer", "ssrc", pkt.SSRC, "track", t.id, "rid", s.RID)
 			}
-			return nil, 0, nil, false
+			return received{}, false
 		}
 		i = 0
 	}
 	l := t.layers[i]
-	repair := t.rtxPT != 0 && pkt.PayloadType == t.rtxPT
+	c, repair := t.codecOf(pkt.PayloadType)
+	if c == nil {
+		return received{}, false
+	}
+	rx = received{t: t, layer: i, codec: c}
 	switch {
 	case repair:
-		if l == nil {
-			return nil, 0, nil, false
+		if l == nil || t.current[i] != c {
+			return received{}, false
 		}
-		orig, err := nack.DecapsulateRTX(pkt, l.ssrc, t.codec.PayloadType)
+		orig, err := nack.DecapsulateRTX(pkt, l.ssrc, c.codec.PayloadType)
 		if err != nil {
-			return nil, 0, nil, false
+			return received{}, false
 		}
 		pkt = orig
-	case pkt.PayloadType != t.codec.PayloadType:
-		return nil, 0, nil, false
 	case l == nil || l.ssrc != pkt.SSRC:
 		l = t.newLayer(pkt.SSRC)
 		t.layers[i] = l
+		rx.restart = t.written[i]
 		p.client.log.Info("RTP stream", "ssrc", pkt.SSRC, "track", t.id, "kind", t.kind, "rid", t.rids[i])
 	}
 	if l.nack != nil && !l.nack.OnPacket(pkt.SequenceNumber, now) {
-		return nil, 0, nil, false
+		return received{}, false
 	}
 	if !repair {
 		t.rates.Add(i, size, now)
+		if t.current[i] != c {
+			t.current[i], rx.negotiate = c, true
+		}
 	}
-	if l.keyframes != nil && keyframe.Starts(t.kf, pkt.Payload) {
+	if l.keyframes != nil && keyframe.Starts(c.kf, pkt.Payload) {
 		l.keyframes.KeyframeReceived(now)
 	}
-	return t, i, pkt, true
+	rx.seed = !t.written[i] || rx.negotiate
+	t.written[i] = true
+	rx.pkt = pkt
+	return rx, true
+}
+
+// codecOf returns the codec with payload type pt, or whose retransmission
+// payload type it is.
+func (t *track) codecOf(pt uint8) (c *trackCodec, repair bool) {
+	for i := range t.codecs {
+		switch {
+		case t.codecs[i].codec.PayloadType == pt:
+			return &t.codecs[i], false
+		case t.codecs[i].rtxPT != 0 && t.codecs[i].rtxPT == pt:
+			return &t.codecs[i], true
+		}
+	}
+	return nil, false
 }
 
 func (t *track) newLayer(ssrc uint32) *layer {
@@ -295,8 +426,8 @@ func (t *track) info() trackInfo {
 		stream: t.pub.client.name,
 		id:     t.id,
 		kind:   t.kind,
-		codec:  t.codec,
-		kf:     t.kf,
+		codec:  t.codecs[0].codec,
+		kf:     t.codecs[0].kf,
 		rids:   t.rids,
 	}
 }

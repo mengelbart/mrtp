@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mengelbart/cca/rtpcc"
+	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/webrtc-go/transport"
 	"golang.org/x/net/websocket"
@@ -44,6 +45,8 @@ type Config struct {
 	// Controller creates the congestion controller of each subscriber
 	// connection. Nil sends unpaced.
 	Controller rtpcc.NewControllerFunc
+	// Cache bounds the RTP cache of each layer of a published track.
+	Cache pipeline.CacheConfig
 	// Origins are the web origins allowed to open the signaling WebSocket,
 	// "*" allows any. Requests without Origin and from the server's own host
 	// are always allowed.

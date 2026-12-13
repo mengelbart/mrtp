@@ -81,8 +81,16 @@ type publishMedia struct {
 	*jsep.Section
 	// codec is nil if the section has no forwardable codec, rtx nil if the
 	// codec has no retransmission codec.
-	codec, rtx                   *jsep.Codec
+	codec, rtx *jsep.Codec
+	// codecs are all forwardable codecs of the section, the first is codec.
+	codecs                       []publishCodec
 	midExt, ridExt, rridExt, tcc int
+}
+
+// publishCodec is a forwardable codec of a publish offer with its
+// retransmission codec, nil if it has none.
+type publishCodec struct {
+	codec, rtx *jsep.Codec
 }
 
 // sends reports whether the section carries media to the relay.
@@ -134,6 +142,7 @@ func parsePublishOffer(raw string) (*publishOffer, error) {
 		m.tcc, _ = s.HeaderExtensionID(jsep.ExtTransportCC)
 		m.codec = pickCodec(s)
 		m.rtx = rtxOf(s, m.codec)
+		m.codecs = forwardableCodecs(s)
 		o.media = append(o.media, m)
 	}
 	return o, nil
@@ -148,6 +157,18 @@ func pickCodec(s *jsep.Section) *jsep.Codec {
 		}
 	}
 	return nil
+}
+
+// forwardableCodecs returns the codecs of the section the relay forwards in
+// offered order, so that the publisher can switch between them.
+func forwardableCodecs(s *jsep.Section) []publishCodec {
+	var out []publishCodec
+	for i := range s.Codecs {
+		if c := &s.Codecs[i]; slices.Contains(forwardable[s.Kind], strings.ToLower(c.Name)) {
+			out = append(out, publishCodec{codec: c, rtx: rtxOf(s, c)})
+		}
+	}
+	return out
 }
 
 func rtxOf(s *jsep.Section, c *jsep.Codec) *jsep.Codec {
@@ -169,7 +190,7 @@ func keyframeCodec(c jsep.Codec) keyframe.Codec {
 }
 
 // publishAnswer writes the ICE-lite, DTLS passive answer receiving the
-// forwardable codec of each sending section, with NACK and RTX for video, and
+// forwardable codecs of each sending section, with NACK and RTX for video, and
 // the first alternative of each simulcast layer.
 func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) {
 	l := jsep.Local{Transport: local}
@@ -178,32 +199,34 @@ func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) 
 			l.Media = append(l.Media, jsep.Media{Mid: m.Mid, Kind: m.Kind, Protocol: m.Protocol, Rejected: true})
 			continue
 		}
-		c := *m.codec
-		c.Feedback = nil
-		want := []string{jsep.FeedbackPLI, jsep.FeedbackFIR}
-		if m.tcc != 0 {
-			want = append(want, jsep.FeedbackTransportCC)
-		}
-		if m.Kind == jsep.KindVideo {
-			want = append(want, jsep.FeedbackNACK)
-		}
-		for _, fb := range want {
-			if slices.Contains(m.codec.Feedback, fb) {
-				c.Feedback = append(c.Feedback, fb)
-			}
-		}
 		am := jsep.Media{
 			Mid:              m.Mid,
 			Kind:             m.Kind,
 			Protocol:         m.Protocol,
 			Direction:        jsep.DirectionRecvOnly,
-			Codecs:           []jsep.Codec{c},
 			HeaderExtensions: jsep.MatchHeaderExtensions(m.HeaderExtensions, publishExtensions),
 		}
-		if m.Kind == jsep.KindVideo && m.rtx != nil {
-			rtx := *m.rtx
-			rtx.Feedback = nil
-			am.Codecs = append(am.Codecs, rtx)
+		for _, pc := range m.codecs {
+			c := *pc.codec
+			c.Feedback = nil
+			want := []string{jsep.FeedbackPLI, jsep.FeedbackFIR}
+			if m.tcc != 0 {
+				want = append(want, jsep.FeedbackTransportCC)
+			}
+			if m.Kind == jsep.KindVideo {
+				want = append(want, jsep.FeedbackNACK)
+			}
+			for _, fb := range want {
+				if slices.Contains(pc.codec.Feedback, fb) {
+					c.Feedback = append(c.Feedback, fb)
+				}
+			}
+			am.Codecs = append(am.Codecs, c)
+			if m.Kind == jsep.KindVideo && pc.rtx != nil {
+				rtx := *pc.rtx
+				rtx.Feedback = nil
+				am.Codecs = append(am.Codecs, rtx)
+			}
 		}
 		if m.Simulcast != nil && len(m.Simulcast.Send) > 0 {
 			// Only the first alternative of each layer is a layer in rids.
