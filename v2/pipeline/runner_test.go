@@ -214,3 +214,147 @@ type failingDriver struct{ err error }
 func (d failingDriver) Run(context.Context) error { return d.err }
 
 func (d failingDriver) Close() error { return nil }
+
+func TestRunnerKeepsRunningWhenAnIsolatedGraphFails(t *testing.T) {
+	fail := errors.New("nope")
+	failing := NewGraph()
+	failing.Add(failingDriver{err: fail})
+	blocking := NewGraph()
+	blocking.Add(blocker{})
+
+	r := NewRunner()
+	must(t, r.Add(blocking))
+	ended := make(chan error, 1)
+	must(t, r.AddGraph(failing, GraphOptions{Isolated: true, OnEnd: func(err error) { ended <- err }}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	if err := <-ended; !errors.Is(err, fail) {
+		t.Fatalf("OnEnd got %v, want %v", err, fail)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("run ended with %v after an isolated failure", err)
+	case <-time.After(10 * time.Millisecond):
+	}
+	if err := r.Remove(failing); !errors.Is(err, ErrUnknownGraph) {
+		t.Fatalf("remove returned %v, want %v", err, ErrUnknownGraph)
+	}
+	cancel()
+	must(t, <-done)
+	must(t, r.Close())
+}
+
+func TestRunnerReportsACompletedIsolatedGraph(t *testing.T) {
+	g, sink := terminalGraph(t, 3)
+	blocking := NewGraph()
+	blocking.Add(blocker{})
+
+	r := NewRunner()
+	must(t, r.Add(blocking))
+	ended := make(chan error, 1)
+	must(t, r.AddGraph(g, GraphOptions{Isolated: true, OnEnd: func(err error) { ended <- err }}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	if err := <-ended; err != nil {
+		t.Fatalf("OnEnd got %v, want nil", err)
+	}
+	if got := sink.values(); !slices.Equal(got, []int{0, 1, 2}) {
+		t.Fatalf("sink got %v", got)
+	}
+	if sink.closed != 1 {
+		t.Fatalf("sink was closed %v times, want 1", sink.closed)
+	}
+	cancel()
+	must(t, <-done)
+	must(t, r.Close())
+	if sink.closed != 1 {
+		t.Fatalf("sink was closed %v times after the runner closed, want 1", sink.closed)
+	}
+}
+
+func TestRunnerLetsOnEndAddAGraph(t *testing.T) {
+	blocking := NewGraph()
+	blocking.Add(blocker{})
+	first := NewGraph()
+	first.Add(failingDriver{err: errors.New("first")})
+	second, sink := terminalGraph(t, 2)
+
+	r := NewRunner()
+	must(t, r.Add(blocking))
+	readded := make(chan error, 1)
+	must(t, r.AddGraph(first, GraphOptions{Isolated: true, OnEnd: func(error) {
+		readded <- r.AddGraph(second, GraphOptions{Isolated: true})
+	}}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	must(t, <-readded)
+	for range 100 {
+		if len(sink.values()) == 2 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := sink.values(); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("sink got %v", got)
+	}
+	cancel()
+	must(t, <-done)
+	must(t, r.Close())
+}
+
+func TestRunnerDoesNotCallOnEndForARemovedGraph(t *testing.T) {
+	d := &stoppable{}
+	g := NewGraph()
+	g.Add(d)
+	g.Terminal(&stoppable{})
+	blocking := NewGraph()
+	blocking.Add(blocker{})
+
+	r := NewRunner()
+	must(t, r.Add(blocking))
+	var calls atomic.Int32
+	must(t, r.AddGraph(g, GraphOptions{Isolated: true, OnEnd: func(error) { calls.Add(1) }}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	time.Sleep(10 * time.Millisecond)
+	must(t, r.Remove(g))
+	cancel()
+	must(t, <-done)
+	must(t, r.Close())
+	if calls.Load() != 0 || d.closed.Load() != 1 {
+		t.Fatalf("OnEnd called %v times and closed %v times, want 0 and 1", calls.Load(), d.closed.Load())
+	}
+}
+
+func TestRunnerDoesNotCallOnEndWhenTheRunShutsDown(t *testing.T) {
+	d := &stoppable{}
+	g := NewGraph()
+	g.Add(d)
+	var calls atomic.Int32
+
+	r := NewRunner()
+	must(t, r.AddGraph(g, GraphOptions{Isolated: true, OnEnd: func(error) { calls.Add(1) }}))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+	must(t, <-done)
+	must(t, r.Close())
+	if calls.Load() != 0 {
+		t.Fatalf("OnEnd called %v times, want 0", calls.Load())
+	}
+}

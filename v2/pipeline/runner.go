@@ -11,7 +11,8 @@ import (
 // Runner runs a set of graphs. Graphs may join and leave while it is running.
 //
 // A graph ends the run by failing, or, if it has a terminal driver, by
-// completing. The runner owns the graphs it is given and closes them.
+// completing, unless it was added as isolated. The runner owns the graphs it
+// is given and closes them.
 type Runner struct {
 	lock sync.Mutex
 	// ctx is nil until Run is called. Graphs added before that wait in
@@ -32,6 +33,20 @@ type graphRun struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	removed bool
+	opts    GraphOptions
+}
+
+// GraphOptions configures how the end of a graph affects the run.
+type GraphOptions struct {
+	// Isolated keeps the graph's end from ending the run. When it fails or
+	// completes, the runner removes and closes it and calls OnEnd.
+	Isolated bool
+	// OnEnd, if set, is called once after an isolated graph ended by itself
+	// and was closed, with its error: nil for completion or io.EOF, the
+	// error otherwise. It is not called for a graph taken out with Remove or
+	// when the run shuts down. It runs without the runner's lock, so it may
+	// call Add, AddGraph and Remove.
+	OnEnd func(err error)
 }
 
 func NewRunner() *Runner {
@@ -52,6 +67,11 @@ var (
 // Add takes ownership of g and runs it, or queues it until Run starts. After
 // Close, Add closes g instead and returns ErrRunnerClosed.
 func (r *Runner) Add(g *Graph) error {
+	return r.AddGraph(g, GraphOptions{})
+}
+
+// AddGraph is Add with options for how the end of g is handled.
+func (r *Runner) AddGraph(g *Graph, opts GraphOptions) error {
 	if g == nil {
 		return nil
 	}
@@ -64,7 +84,7 @@ func (r *Runner) Add(g *Graph) error {
 	if r.graphs[g] != nil {
 		return errors.New("pipeline: graph is already in the runner")
 	}
-	st := &graphRun{}
+	st := &graphRun{opts: opts}
 	r.graphs[g] = st
 	if r.ctx == nil {
 		r.pending = append(r.pending, g)
@@ -150,6 +170,13 @@ func (r *Runner) launch(ctx context.Context, g *Graph, st *graphRun) {
 		err := g.Run(ctx)
 		r.lock.Lock()
 		removed := st.removed
+		if !removed && st.opts.Isolated && !r.closed {
+			delete(r.graphs, g)
+			st.removed = true
+			r.lock.Unlock()
+			r.endIsolated(ctx, g, st, err)
+			return
+		}
 		r.lock.Unlock()
 		if removed {
 			return
@@ -168,4 +195,21 @@ func (r *Runner) launch(ctx context.Context, g *Graph, st *graphRun) {
 			// Run is already returning with an earlier event.
 		}
 	}()
+}
+
+// endIsolated closes an isolated graph that ended by itself, already taken out
+// of the runner, and reports how it ended.
+func (r *Runner) endIsolated(ctx context.Context, g *Graph, st *graphRun, err error) {
+	shutdown := ctx.Err() != nil
+	st.cancel()
+	_ = g.Close()
+	if shutdown || errors.Is(err, context.Canceled) {
+		return
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if st.opts.OnEnd != nil {
+		st.opts.OnEnd(err)
+	}
 }
