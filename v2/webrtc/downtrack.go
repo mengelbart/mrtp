@@ -319,6 +319,14 @@ func (d *downTrack) requestKeyframe() {
 	d.control(cur, mrtp.KeyFrameRequest{Layer: layer})
 }
 
+// demandBps is the rate a budget in bit/s states as demand, 0 for no limit.
+func demandBps(budget uint64) int {
+	if budget == math.MaxUint64 {
+		return 0
+	}
+	return int(min(max(budget, 1), math.MaxInt))
+}
+
 // allocate selects the video layer for a budget in bit/s. It returns the rate
 // of the forwarded layer and the rate the next higher layer needs, which
 // equals current on the highest active layer. While the first packet or a
@@ -360,7 +368,7 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 		d.upSince = time.Time{}
 	}
 	d.target = target
-	cur := d.cur
+	cur, sub := d.cur, d.graph
 	if cur == nil {
 		d.mu.Unlock()
 		return 0, 0
@@ -372,6 +380,9 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 		d.lastRequest = now
 	}
 	d.mu.Unlock()
+	if sub != nil {
+		sub.SetDemand(target, demandBps(budget))
+	}
 	if need {
 		d.control(cur, mrtp.KeyFrameRequest{Layer: target})
 	}

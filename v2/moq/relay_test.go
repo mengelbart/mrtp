@@ -581,3 +581,105 @@ func TestRelayPipelineTrackFormatChange(t *testing.T) {
 	write(false)
 	waitFrames(4)
 }
+
+// demandSource is a fake source that records the control events it gets.
+type demandSource struct {
+	*fake.Source
+	mu     sync.Mutex
+	events []mrtp.ControlEvent
+}
+
+func (s *demandSource) Control(e mrtp.ControlEvent) error {
+	s.mu.Lock()
+	s.events = append(s.events, e)
+	s.mu.Unlock()
+	return s.Source.Control(e)
+}
+
+func (s *demandSource) demands() []mrtp.LayerDemand {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []mrtp.LayerDemand
+	for _, e := range s.events {
+		if d, ok := e.(mrtp.LayerDemand); ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// TestRelayStatesMoQDemand checks that a pipeline publishing into the relay
+// learns about a MoQ subscriber and its rate as a LayerDemand.
+func TestRelayStatesMoQDemand(t *testing.T) {
+	serverTLS, clientTLS := tlsConfigs(t)
+	quicConf := &quic.Config{MaxIdleTimeout: 5 * time.Second}
+	r := relay.New(relay.Config{})
+	t.Cleanup(func() { _ = r.Close() })
+	srv, err := moq.NewServer(moq.ServerConfig{Relay: r, RateInterval: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subLink := newLink(t, 0, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	ln, err := quic.Listen(subLink.relay, serverTLS, quicConf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() { _ = srv.Serve(ctx, ln) })
+
+	rs, err := r.NewSession("pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := relay.TrackName{Namespace: "room/alice", Name: "video"}
+	_, caches, err := relay.PublishFrames(rs, relay.TrackInfo{Name: name, Format: mrtp.EncodedVideo{Codec: mrtp.Fake}}, pipeline.CacheConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec := syncodec.DefaultConfig()
+	for _, o := range []syncodec.Option{syncodec.WithSeed(1), syncodec.WithKeyFrameInterval(15)} {
+		o(&codec)
+	}
+	fs, err := fake.New(fake.Config{Model: fake.Statistical, Codec: codec, Duration: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &demandSource{Source: fs}
+	g := pipeline.NewGraph()
+	if err := g.Connect(src, caches[0]); err != nil {
+		t.Fatal(err)
+	}
+	g.Terminal(src)
+
+	sub, err := moq.NewSubscriber(subLink.dial(t, clientTLS, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, err := sub.Subscribe(t.Context(), []string{"room", "alice"}, "video")
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	col := &frameCollector{eos: make(chan struct{})}
+	if err := track.Connect(col); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = track.Run(t.Context()) }()
+	t.Cleanup(func() { _ = track.Close(); _ = sub.Close() })
+
+	if err := g.Run(ctx); err != nil {
+		t.Fatalf("publisher pipeline: %v", err)
+	}
+	demands := src.demands()
+	if len(demands) == 0 || !demands[0].Layers[0].Wanted {
+		t.Fatalf("demands = %v, want the subscriber's layer wanted", demands)
+	}
+	limited := false
+	for _, d := range demands {
+		limited = limited || (d.Layers[0].Wanted && d.Layers[0].MaxBps > 0)
+	}
+	if !limited {
+		t.Fatalf("demands = %v, want one with the connection's rate", demands)
+	}
+}

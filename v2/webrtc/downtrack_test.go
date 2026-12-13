@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/webrtc-go/jsep"
 	"github.com/mengelbart/webrtc-go/media/pacer"
 	"github.com/mengelbart/webrtc-go/transport"
@@ -201,6 +203,74 @@ func TestDownTrackSwitchesLayers(t *testing.T) {
 	for i := 1; i < len(got); i++ {
 		if got[i].SSRC != d.ssrc || got[i].SequenceNumber != got[i-1].SequenceNumber+1 {
 			t.Fatalf("sequence broken at %d: %+v after %+v", i, got[i].Header, got[i-1].Header)
+		}
+	}
+}
+
+// keyRecorder records the keyframe requests a track's subscribers send.
+type keyRecorder struct {
+	mu   sync.Mutex
+	reqs []mrtp.KeyFrameRequest
+}
+
+func (r *keyRecorder) Control(e mrtp.ControlEvent) error {
+	if req, ok := e.(mrtp.KeyFrameRequest); ok {
+		r.mu.Lock()
+		r.reqs = append(r.reqs, req)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+func (r *keyRecorder) requests() []mrtp.KeyFrameRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]mrtp.KeyFrameRequest(nil), r.reqs...)
+}
+
+func TestDownTrackLateJoinerWaitsForNextGroup(t *testing.T) {
+	vp8 := jsep.Codec{PayloadType: 96, Name: "VP8", ClockRate: 90000}
+	p, tr := testPublisher(t, vp8)
+	rec := &keyRecorder{}
+	relay.SetUpstream(tr.rt, rec)
+	p.feed(t, rtpData(t, 96, 100, 1, 1000, vp8Key))
+	p.feed(t, rtpData(t, 96, 100, 2, 4000, vp8Delta))
+	time.Sleep(5 * time.Millisecond)
+
+	sub := testSubscriber()
+	sub.joinAge = time.Millisecond
+	d := newDownTrack(sub, tr, vp8Info, outCodec{pt: 100, rtxPT: 101})
+	sent := &sentPackets{}
+	d.activate(startPacer(t, pacer.Options{}, sent), false)
+	defer d.stop()
+
+	d.allocate(math.MaxUint64, time.Now())
+	if reqs := rec.requests(); len(reqs) != 1 || reqs[0].Layer != 0 {
+		t.Fatalf("keyframe requests %v, want one of layer 0", reqs)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := sent.wait(t, 0); len(got) != 0 {
+		t.Fatalf("sent %d packets of the stale group", len(got))
+	}
+	p.feed(t, rtpData(t, 96, 100, 3, 7000, vp8Key))
+	got := sent.wait(t, 1)
+	if len(got) != 1 || !bytes.Equal(got[0].Payload, vp8Key) {
+		t.Fatalf("sent %d packets, want the new keyframe", len(got))
+	}
+}
+
+func TestDemandBps(t *testing.T) {
+	for _, tc := range []struct {
+		budget uint64
+		want   int
+	}{
+		{math.MaxUint64, 0},
+		{0, 1},
+		{500_000, 500_000},
+		{math.MaxUint64 - 1, math.MaxInt},
+	} {
+		if got := demandBps(tc.budget); got != tc.want {
+			t.Errorf("demandBps(%d) = %d, want %d", tc.budget, got, tc.want)
 		}
 	}
 }

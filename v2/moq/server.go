@@ -31,6 +31,13 @@ type ServerConfig struct {
 	// UpstreamTimeout bounds the subscription to a track's publisher,
 	// made by the first subscriber. Default 5s.
 	UpstreamTimeout time.Duration
+	// RateInterval is how often the egress of a subscription reads its
+	// connection's pacing rate to state the subscription's demand. Default
+	// 100ms.
+	RateInterval time.Duration
+	// RateFactor scales the pacing rate to the media rate, for the framing
+	// overhead. Default 0.95.
+	RateFactor float64
 	// Logger defaults to slog.Default.
 	Logger *slog.Logger
 }
@@ -67,6 +74,12 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 	if cfg.UpstreamTimeout <= 0 {
 		cfg.UpstreamTimeout = 5 * time.Second
+	}
+	if cfg.RateInterval <= 0 {
+		cfg.RateInterval = 100 * time.Millisecond
+	}
+	if cfg.RateFactor <= 0 {
+		cfg.RateFactor = 0.95
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -389,12 +402,16 @@ func (ss *serverSession) handleSubscribe(w *moqtransport.SubscribeResponseWriter
 	}
 	tn := track.Name()
 	ready := make(chan struct{})
-	sub, err := relay.Subscribe(track, 0, func(cur *pipeline.CacheCursor[Object]) (*pipeline.Graph, error) {
+	var sub *relay.Subscription
+	sub, err = relay.Subscribe(track, 0, func(cur *pipeline.CacheCursor[Object]) (*pipeline.Graph, error) {
 		e := &egress{
 			cfg:   s.cfg.Egress,
 			conn:  ss.conn,
 			pub:   w,
 			ready: ready,
+			// ready is closed after sub is set.
+			demand:      func() { sub.SetDemand(0, ss.pacingRate()) },
+			demandEvery: s.cfg.RateInterval,
 			onSkip: func(g uint64) {
 				ss.log.Debug("group dropped", "track", tn, "group", g)
 			},
@@ -432,6 +449,12 @@ func (ss *serverSession) handleSubscribe(w *moqtransport.SubscribeResponseWriter
 		}
 		ss.log.Info("subscription ended", "track", tn, "err", err)
 	}()
+}
+
+// pacingRate is the connection's pacing rate scaled by the server's RateFactor,
+// 0 while it is unknown.
+func (ss *serverSession) pacingRate() int {
+	return int(float64(ss.conn.qc.ConnectionStats().PacingRate) * ss.server.cfg.RateFactor)
 }
 
 func subscribeErrorCode(err error) uint64 {

@@ -74,6 +74,11 @@ type egress struct {
 	onSkip func(group uint64)
 	// ready, if set, delays the first write until it is closed.
 	ready <-chan struct{}
+	// demand, if set, states the subscription's demand. The egress calls it
+	// after each object, at most every demandEvery.
+	demand      func()
+	demandEvery time.Duration
+	polled      time.Time
 
 	cur    *pipeline.CacheCursor[Object]
 	sg     *moqtransport.Subgroup
@@ -119,6 +124,17 @@ func (e *egress) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		e.pollDemand()
+	}
+}
+
+func (e *egress) pollDemand() {
+	if e.demand == nil {
+		return
+	}
+	if now := time.Now(); now.Sub(e.polled) >= e.demandEvery {
+		e.polled = now
+		e.demand()
 	}
 }
 
