@@ -303,15 +303,16 @@ func SubscribeLayers[T any](t *Track, cfg LayerConfig, build func(cur *LayerCurs
 		return nil, ErrUnpublished
 	}
 	s := &Subscription{track: t, layer: -1, unit: u, done: make(chan struct{})}
-	caches := make([]*pipeline.Cache[T], len(tc.layers))
-	for i := range caches {
-		lc, err := s.acquireLocked(r, i)
-		if err != nil {
+	for i := range tc.layers {
+		if _, err := s.acquireLocked(r, i); err != nil {
 			return nil, err
 		}
-		caches[i] = lc.cache.(*pipeline.Cache[T])
 	}
 	s.start = func(layer int, group uint64, at bool) (*pipeline.Graph, error) {
+		caches := make([]*pipeline.Cache[T], len(s.held))
+		for i, h := range s.held {
+			caches[i] = h.lc.cache.(*pipeline.Cache[T])
+		}
 		return build(newLayerCursor(caches, cfg, layer, group, at))
 	}
 	return s.openLocked(0)

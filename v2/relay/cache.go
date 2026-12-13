@@ -33,8 +33,10 @@ type Converter[From, To any] struct {
 
 // converter is a Converter with its unit types erased.
 type converter struct {
-	from  reflect.Type
-	build func(cache any) (*pipeline.Graph, any, error)
+	from reflect.Type
+	// build reads the cache of from at its newest group, or at group if at is
+	// set.
+	build func(cache any, group uint64, at bool) (*pipeline.Graph, any, error)
 }
 
 // AddConverter registers c for every track of r.
@@ -44,8 +46,12 @@ func AddConverter[From, To any](r *Relay, c Converter[From, To]) {
 	to := unitOf[To]()
 	r.converters[to] = append(r.converters[to], converter{
 		from: unitOf[From](),
-		build: func(cache any) (*pipeline.Graph, any, error) {
-			return c.Build(cache.(*pipeline.Cache[From]).Cursor())
+		build: func(cache any, group uint64, at bool) (*pipeline.Graph, any, error) {
+			from := cache.(*pipeline.Cache[From])
+			if at {
+				return c.Build(from.CursorAt(group))
+			}
+			return c.Build(from.Cursor())
 		},
 	})
 }
@@ -59,6 +65,28 @@ type layerCache struct {
 	branch *pipeline.Graph
 	// subs counts the subscriptions of a derived cache.
 	subs int
+	// conv built a derived cache.
+	conv *converter
+	// ended is set once the derived cache's graph ended. next is the cache
+	// that replaced it after a format change of its source, nil if there is
+	// none, and failed is why rebuilding did not work.
+	ended  bool
+	next   *layerCache
+	failed error
+}
+
+// latest follows the replacements of a derived cache to the newest one.
+func (lc *layerCache) latest() *layerCache {
+	for lc.next != nil {
+		lc = lc.next
+	}
+	return lc
+}
+
+// heldCache is a cache a subscription uses, and the layer it is of.
+type heldCache struct {
+	layer int
+	lc    *layerCache
 }
 
 // trackCaches holds the caches of a track's layers by unit.
@@ -118,8 +146,8 @@ type Subscription struct {
 	track *Track
 	// layer is the layer read, -1 for a subscription over all layers.
 	layer int
-	// held are the layers whose caches the subscription uses.
-	held []int
+	// held are the caches the subscription uses, one per layer it can read.
+	held []heldCache
 	unit reflect.Type
 	// start opens the graph at a cursor of the given layer and group, or of
 	// the newest group if at is false.
@@ -127,9 +155,12 @@ type Subscription struct {
 
 	done chan struct{}
 	// guarded by track.caches.mu
-	graph  *pipeline.Graph
-	err    error
-	closed bool
+	graph *pipeline.Graph
+	err   error
+	// waiting is set while the graph ended with its derived cache and the
+	// cache's replacement is not known yet.
+	waiting bool
+	closed  bool
 }
 
 // Build makes a subscriber graph that reads cur. The relay runs it, and on a
@@ -150,12 +181,11 @@ func Subscribe[T any](t *Track, layer int, build Build[T]) (*Subscription, error
 		return nil, ErrUnpublished
 	}
 	s := &Subscription{track: t, layer: layer, unit: u, done: make(chan struct{})}
-	lc, err := s.acquireLocked(r, layer)
-	if err != nil {
+	if _, err := s.acquireLocked(r, layer); err != nil {
 		return nil, err
 	}
-	cache := lc.cache.(*pipeline.Cache[T])
 	s.start = func(_ int, group uint64, at bool) (*pipeline.Graph, error) {
+		cache := s.held[0].lc.cache.(*pipeline.Cache[T])
 		cur := cache.Cursor()
 		if at {
 			cur = cache.CursorAt(group)
@@ -183,7 +213,7 @@ func (s *Subscription) acquireLocked(r *Relay, layer int) (*layerCache, error) {
 	if lc.branch != nil {
 		lc.subs++
 	}
-	s.held = append(s.held, layer)
+	s.held = append(s.held, heldCache{layer: layer, lc: lc})
 	return lc, nil
 }
 
@@ -208,30 +238,74 @@ func (t *Track) branchLocked(r *Relay, layer int, u reflect.Type) (*layerCache, 
 		if from == nil {
 			continue
 		}
-		g, cache, err := c.build(from.cache)
+		g, cache, err := c.build(from.cache, 0, false)
 		if err != nil {
 			return nil, err
 		}
-		lc := &layerCache{cache: cache, branch: g}
-		end := func(error) { t.branchEnded(layer, u, lc) }
-		if err := r.runner.AddGraph(g, pipeline.GraphOptions{Isolated: true, OnEnd: end}); err != nil {
+		lc := &layerCache{cache: cache, branch: g, conv: &c}
+		if err := t.runBranchLocked(r, layer, u, lc); err != nil {
 			return nil, err
 		}
-		t.caches.layers[layer][u] = lc
 		return lc, nil
 	}
 	return nil, fmt.Errorf("%w: %v", ErrNoCache, u)
 }
 
+// runBranchLocked runs the graph of the derived cache lc and makes it the cache
+// of u on layer.
+func (t *Track) runBranchLocked(r *Relay, layer int, u reflect.Type, lc *layerCache) error {
+	end := func(err error) { t.branchEnded(layer, u, lc, err) }
+	if err := r.runner.AddGraph(lc.branch, pipeline.GraphOptions{Isolated: true, OnEnd: end}); err != nil {
+		return err
+	}
+	t.caches.layers[layer][u] = lc
+	return nil
+}
+
 // branchEnded forgets a derived cache whose graph ended. Closing the graph
-// ended the cache's stream, so its subscriptions complete.
-func (t *Track) branchEnded(layer int, u reflect.Type, lc *layerCache) {
+// ended the cache's stream. If the graph ended on a format change of its source
+// and the cache has subscriptions, a new branch starts at the group of the new
+// format and the subscriptions move to it. If it failed, they end with its
+// error. Otherwise they complete.
+func (t *Track) branchEnded(layer int, u reflect.Type, lc *layerCache, err error) {
 	tc := &t.caches
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
+	lc.ended = true
 	if tc.layers[layer][u] == lc {
 		delete(tc.layers[layer], u)
 	}
+	if fc, ok := errors.AsType[*pipeline.FormatChangeError](err); ok {
+		if !tc.closed && lc.subs > 0 {
+			lc.next, lc.failed = t.rebuildLocked(layer, u, lc, fc.Group)
+		}
+	} else if err != nil {
+		lc.failed = fmt.Errorf("relay: converter of %v: %w", u, err)
+	}
+	for s := range tc.subs {
+		if s.waiting && s.holdsLocked(lc) {
+			s.waiting = false
+			s.resumeLocked(nil)
+		}
+	}
+}
+
+// rebuildLocked starts the replacement of the derived cache lc at group of its
+// source.
+func (t *Track) rebuildLocked(layer int, u reflect.Type, lc *layerCache, group uint64) (*layerCache, error) {
+	from := t.caches.layers[layer][lc.conv.from]
+	if from == nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoCache, lc.conv.from)
+	}
+	g, cache, err := lc.conv.build(from.cache, group, true)
+	if err != nil {
+		return nil, err
+	}
+	next := &layerCache{cache: cache, branch: g, subs: lc.subs, conv: lc.conv}
+	if err := t.runBranchLocked(t.publisher.relay, layer, u, next); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 // runLocked starts the subscriber graph and resubscribes it when it ends on a
@@ -266,7 +340,57 @@ func (s *Subscription) ended(g *pipeline.Graph, err error) {
 			return
 		}
 	}
+	if err == nil && !tc.closed {
+		s.resumeLocked(nil)
+		return
+	}
 	s.endLocked(err)
+}
+
+// holdsLocked reports whether s uses lc.
+func (s *Subscription) holdsLocked(lc *layerCache) bool {
+	for _, h := range s.held {
+		if h.lc == lc {
+			return true
+		}
+	}
+	return false
+}
+
+// resumeLocked handles a subscriber graph that completed. If a derived cache it
+// reads was replaced, the subscription resubscribes at the newest group of the
+// replacement. If one is still ending, it waits for the replacement. Otherwise
+// it ends with err.
+func (s *Subscription) resumeLocked(err error) {
+	moved, pending := -1, false
+	for i := range s.held {
+		h := &s.held[i]
+		if h.lc.branch == nil {
+			continue
+		}
+		if next := h.lc.next; next != nil {
+			h.lc = next.latest()
+			moved = h.layer
+		} else if !h.lc.ended {
+			pending = true
+		} else if h.lc.failed != nil && err == nil {
+			err = h.lc.failed
+		}
+	}
+	switch {
+	case moved >= 0:
+		layer := s.layer
+		if layer < 0 {
+			layer = moved
+		}
+		if rerr := s.runLocked(layer, 0, false); rerr != nil {
+			s.endLocked(rerr)
+		}
+	case pending:
+		s.waiting = true
+	default:
+		s.endLocked(err)
+	}
 }
 
 // endLocked ends the subscription with err and stops a derived cache that lost
@@ -278,13 +402,17 @@ func (s *Subscription) endLocked(err error) {
 	s.closed, s.err = true, err
 	tc := &s.track.caches
 	delete(tc.subs, s)
-	for _, layer := range s.held {
-		if lc := tc.layers[layer][s.unit]; lc != nil && lc.branch != nil {
-			lc.subs--
-			if lc.subs <= 0 {
-				delete(tc.layers[layer], s.unit)
-				go func() { _ = s.track.publisher.relay.runner.Remove(lc.branch) }()
+	for _, h := range s.held {
+		lc := h.lc.latest()
+		if lc.branch == nil || lc.ended {
+			continue
+		}
+		lc.subs--
+		if lc.subs <= 0 {
+			if tc.layers[h.layer][s.unit] == lc {
+				delete(tc.layers[h.layer], s.unit)
 			}
+			go func() { _ = s.track.publisher.relay.runner.Remove(lc.branch) }()
 		}
 	}
 	close(s.done)

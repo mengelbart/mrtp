@@ -498,3 +498,86 @@ func TestRelayServesPipelineTrack(t *testing.T) {
 		t.Errorf("first frame keyframe %v, %d groups", col.frames[0].Keyframe, len(groups))
 	}
 }
+
+// TestRelayPipelineTrackFormatChange checks that a MoQ subscription of a
+// pipeline track continues across a codec change of the track.
+func TestRelayPipelineTrackFormatChange(t *testing.T) {
+	serverTLS, clientTLS := tlsConfigs(t)
+	quicConf := &quic.Config{MaxIdleTimeout: 5 * time.Second}
+	r := relay.New(relay.Config{})
+	t.Cleanup(func() { _ = r.Close() })
+	srv, err := moq.NewServer(moq.ServerConfig{Relay: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subLink := newLink(t, 0, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	ln, err := quic.Listen(subLink.relay, serverTLS, quicConf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() { _ = srv.Serve(ctx, ln) })
+
+	rs, err := r.NewSession("pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := relay.TrackName{Namespace: "room/alice", Name: "video"}
+	_, caches, err := relay.PublishFrames(rs, relay.TrackInfo{Name: name, Format: mrtp.EncodedVideo{Codec: mrtp.Fake}}, pipeline.CacheConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := pipeline.NewPool(func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} }, nil)
+	write := func(key bool) {
+		p := pool.Get()
+		*p.Value() = mrtp.EncodedFrame{Data: []byte{1, 2, 3}, Keyframe: key}
+		if err := caches[0].Write(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sub, err := moq.NewSubscriber(subLink.dial(t, clientTLS, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, err := sub.Subscribe(t.Context(), []string{"room", "alice"}, "video")
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	col := &frameCollector{eos: make(chan struct{})}
+	if err := track.Connect(col); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = track.Run(t.Context()) }()
+	t.Cleanup(func() { _ = track.Close(); _ = sub.Close() })
+
+	count := func() int {
+		col.mu.Lock()
+		defer col.mu.Unlock()
+		return len(col.frames)
+	}
+	waitFrames := func(n int) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for count() < n {
+			select {
+			case <-col.eos:
+				t.Fatalf("subscription ended after %d frames, want %d", count(), n)
+			case <-deadline:
+				t.Fatalf("got %d frames, want %d", count(), n)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	write(true)
+	write(false)
+	waitFrames(2)
+	if err := caches[0].Negotiate(mrtp.EncodedVideo{Codec: mrtp.VP8}); err != nil {
+		t.Fatal(err)
+	}
+	write(true)
+	write(false)
+	waitFrames(4)
+}

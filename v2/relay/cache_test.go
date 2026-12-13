@@ -314,3 +314,116 @@ func TestSubscribeWithoutCache(t *testing.T) {
 		t.Fatalf("Subscribe = %v, want %v", err, ErrNoCache)
 	}
 }
+
+func addToOther(r *Relay, built *int) {
+	AddConverter(r, Converter[unit, other]{
+		Build: func(cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+			*built++
+			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
+			_ = out.Negotiate(fmtA{"other"})
+			g := pipeline.NewGraph()
+			pump := pipeline.NewPump[unit]()
+			conv := &toOther{pool: otherPool}
+			if err := errors.Join(g.Attach(cur, pump), g.Connect[unit](pump, conv), g.Connect[other](conv, out)); err != nil {
+				return nil, nil, err
+			}
+			return g, out, nil
+		},
+	})
+}
+
+func TestConverterBranchSurvivesFormatChange(t *testing.T) {
+	r := New(Config{})
+	defer r.Close()
+	var built int
+	addToOther(r, &built)
+	track, c := publishUnits(t, r)
+	col := newCollector[other](func(o *other) int { return o.v }, nil)
+	s, err := Subscribe(track, 0, pumpTo[other](col))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, c, 1, true)
+	col.waitFor(t, 1)
+	_ = c.Negotiate(fmtA{"b"})
+	write(t, c, 2, false)
+	if got := col.waitFor(t, 2); got[1] != 102 {
+		t.Fatalf("got %v after the format change", got)
+	}
+	write(t, c, 3, true)
+	if got := col.waitFor(t, 3); got[2] != 103 {
+		t.Fatalf("got %v, want the converted value", got)
+	}
+	select {
+	case <-s.Done():
+		t.Fatalf("subscription ended with %v", s.Err())
+	default:
+	}
+	if built != 2 {
+		t.Fatalf("built %d branches, want 2", built)
+	}
+
+	s.Close()
+	if CacheOf[other](track, 0) != nil {
+		t.Fatal("replacement branch still runs without subscribers")
+	}
+	track.Unpublish()
+}
+
+// failingToOther is a converter element that fails on every packet.
+type failingToOther struct{ toOther }
+
+var errConvert = errors.New("convert failed")
+
+func (*failingToOther) Write(p mrtp.Packet[unit]) error {
+	p.Release()
+	return errConvert
+}
+
+func TestConverterBranchFailureEndsSubscriptions(t *testing.T) {
+	r := New(Config{})
+	defer r.Close()
+	AddConverter(r, Converter[unit, other]{
+		Build: func(cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
+			_ = out.Negotiate(fmtA{"other"})
+			g := pipeline.NewGraph()
+			pump := pipeline.NewPump[unit]()
+			conv := &failingToOther{}
+			if err := errors.Join(g.Attach(cur, pump), g.Connect[unit](pump, conv), g.Connect[other](conv, out)); err != nil {
+				return nil, nil, err
+			}
+			return g, out, nil
+		},
+	})
+	track, c := publishUnits(t, r)
+	s, err := Subscribe(track, 0, pumpTo[other](newCollector[other](func(o *other) int { return o.v }, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, c, 1, true)
+	waitDone(t, s)
+	if err := s.Err(); !errors.Is(err, errConvert) {
+		t.Fatalf("Err = %v, want %v", err, errConvert)
+	}
+}
+
+func TestConverterBranchEndsWithTrack(t *testing.T) {
+	r := New(Config{})
+	defer r.Close()
+	var built int
+	addToOther(r, &built)
+	track, c := publishUnits(t, r)
+	col := newCollector[other](func(o *other) int { return o.v }, nil)
+	s, err := Subscribe(track, 0, pumpTo[other](col))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, c, 1, true)
+	col.waitFor(t, 1)
+	track.Unpublish()
+	waitDone(t, s)
+	if s.Err() != nil || built != 1 {
+		t.Fatalf("Err = %v, built %d", s.Err(), built)
+	}
+}
