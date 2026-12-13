@@ -5,7 +5,9 @@
 // two ICE-lite connections: a publisher connection the client offers, and a
 // subscriber connection the server offers. Every track a client publishes is
 // forwarded to the other clients of its room, and published in the relay as
-// namespace room/participant with the msid track id as name.
+// namespace room/participant with the msid track id as name. Video tracks
+// that other protocols publish in a namespace room/participant are forwarded
+// to the room as well, as participant, see Config.FrameFormat.
 //
 // Simulcast layers are expected in a=simulcast in order of increasing
 // quality. Each subscriber connection is paced by its own cca controller, and
@@ -15,6 +17,7 @@
 package webrtc
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -28,6 +31,7 @@ import (
 	"time"
 
 	"github.com/mengelbart/cca/rtpcc"
+	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/webrtc-go/transport"
@@ -48,6 +52,12 @@ type Config struct {
 	Controller rtpcc.NewControllerFunc
 	// Cache bounds the RTP cache of each layer of a published track.
 	Cache pipeline.CacheConfig
+	// FrameFormat returns the frame format of a track another protocol
+	// published, once its codec is known. Such a track in a namespace
+	// room/participant is forwarded to the room as RTP packetized from its
+	// frames. Tracks whose Format is encoded video need no FrameFormat, and
+	// nil leaves the others out.
+	FrameFormat func(ctx context.Context, name relay.TrackName) (mrtp.EncodedVideo, error)
 	// JoinMaxAge is how long ago a layer's newest group may have started
 	// for a new subscriber to start at it. Older, the subscriber waits for
 	// the next group and asks for a keyframe. Default 500ms, negative always
@@ -74,6 +84,25 @@ type Server struct {
 type room struct {
 	name    string
 	clients map[string]*client
+	// bridged are the tracks of other protocols forwarded to the room.
+	bridged map[*relay.Track]*frameUpstream
+}
+
+// roomLocked returns the named room, created if needed.
+func (s *Server) roomLocked(name string) *room {
+	r := s.rooms[name]
+	if r == nil {
+		r = &room{name: name, clients: map[string]*client{}, bridged: map[*relay.Track]*frameUpstream{}}
+		s.rooms[name] = r
+	}
+	return r
+}
+
+// dropEmptyLocked forgets r if it has no clients and no bridged tracks.
+func (s *Server) dropEmptyLocked(r *room) {
+	if len(r.clients) == 0 && len(r.bridged) == 0 {
+		delete(s.rooms, r.name)
+	}
 }
 
 // NewServer returns a Server over cfg.Relay.
@@ -98,7 +127,11 @@ func NewServer(cfg Config) (*Server, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: cfg, log: log, rooms: map[string]*room{}}, nil
+	s := &Server{cfg: cfg, log: log, rooms: map[string]*room{}}
+	relay.AddConverter(cfg.Relay, relay.Converter[mrtp.RTPPacket, mrtp.EncodedFrame]{Build: s.rtpToFrames})
+	relay.AddConverter(cfg.Relay, relay.Converter[mrtp.EncodedFrame, mrtp.RTPPacket]{Build: s.framesToRTP})
+	cfg.Relay.OnTrack(s.onTrack)
+	return s, nil
 }
 
 // ServeHTTP serves the signaling WebSocket.
@@ -194,11 +227,7 @@ func (s *Server) join(p *peer, m Message) (*client, error) {
 	}
 
 	s.mu.Lock()
-	r := s.rooms[m.Room]
-	if r == nil {
-		r = &room{name: m.Room, clients: map[string]*client{}}
-		s.rooms[m.Room] = r
-	}
+	r := s.roomLocked(m.Room)
 	if r.clients[name] != nil {
 		s.mu.Unlock()
 		err := fmt.Errorf("participant %q is already in the room", name)
@@ -210,6 +239,9 @@ func (s *Server) join(p *peer, m Message) (*client, error) {
 		if o != c && o.pub != nil {
 			c.sub.add(o.pub.upstreams())
 		}
+	}
+	for _, up := range r.bridged {
+		c.sub.add([]upstream{up})
 	}
 	s.mu.Unlock()
 
@@ -228,9 +260,7 @@ func (s *Server) leave(c *client) {
 	s.mu.Lock()
 	if r := s.rooms[c.room]; r != nil && r.clients[c.name] == c {
 		delete(r.clients, c.name)
-		if len(r.clients) == 0 {
-			delete(s.rooms, c.room)
-		}
+		s.dropEmptyLocked(r)
 	}
 	pub := c.pub
 	c.pub = nil

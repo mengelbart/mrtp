@@ -69,6 +69,8 @@ type track struct {
 	// whether it holds a packet, both indexed like layers.
 	current []*trackCodec
 	written []bool
+	// wantKey marks layers asked for a keyframe before their stream started.
+	wantKey []bool
 	// caches and policies are the RTP caches of the layers.
 	caches   []*pipeline.Cache[mrtp.RTPPacket]
 	policies []*rtpPolicy
@@ -347,6 +349,10 @@ func (p *publisher) receive(pkt *rtp.Packet, size int, now time.Time) (rx receiv
 	case l == nil || l.ssrc != pkt.SSRC:
 		l = t.newLayer(pkt.SSRC)
 		t.layers[i] = l
+		if i < len(t.wantKey) && t.wantKey[i] && l.keyframes != nil {
+			t.wantKey[i] = false
+			l.keyframes.Request(now)
+		}
 		rx.restart = t.written[i]
 		p.client.log.Info("RTP stream", "ssrc", pkt.SSRC, "track", t.id, "kind", t.kind, "rid", t.rids[i])
 	}
@@ -427,6 +433,11 @@ func (t *track) Control(e mrtp.ControlEvent) error {
 	defer t.pub.mu.Unlock()
 	if l := t.layers[req.Layer]; l != nil && l.keyframes != nil {
 		l.keyframes.Request(time.Now())
+	} else if l == nil {
+		if t.wantKey == nil {
+			t.wantKey = make([]bool, len(t.layers))
+		}
+		t.wantKey[req.Layer] = true
 	}
 	return nil
 }

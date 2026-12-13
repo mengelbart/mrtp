@@ -15,6 +15,7 @@ import (
 	"github.com/mengelbart/cca"
 	"github.com/mengelbart/cca/registry"
 	"github.com/mengelbart/cca/rtpcc"
+	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/moq"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
@@ -63,7 +64,7 @@ func runRelay(ctx context.Context, args []string) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if wf.http != "" {
-		stop, err := wf.serve(ctx, r, pipeline.CacheConfig{MaxGroups: *cacheGroups}, cancel)
+		stop, err := wf.serve(ctx, r, pipeline.CacheConfig{MaxGroups: *cacheGroups}, srv.WaitFormat, cancel)
 		if err != nil {
 			return err
 		}
@@ -93,7 +94,7 @@ func (f *webrtcFlags) register(fs *flag.FlagSet) {
 
 // serve starts the WebRTC server on r. A failure of the HTTP server cancels
 // ctx. stop shuts the servers down.
-func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cache pipeline.CacheConfig, cancel context.CancelCauseFunc) (stop func(), err error) {
+func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cache pipeline.CacheConfig, format func(context.Context, relay.TrackName) (mrtp.EncodedVideo, error), cancel context.CancelCauseFunc) (stop func(), err error) {
 	ctrl, err := newRTPController(f.cc)
 	if err != nil {
 		return nil, err
@@ -121,11 +122,12 @@ func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cache pipeline.
 		}
 	}
 	ws, err := webrtc.NewServer(webrtc.Config{
-		Relay:      r,
-		Transport:  tcfg,
-		Controller: ctrl,
-		Cache:      cache,
-		Origins:    origins,
+		Relay:       r,
+		Transport:   tcfg,
+		Controller:  ctrl,
+		Cache:       cache,
+		FrameFormat: format,
+		Origins:     origins,
 	})
 	if err != nil {
 		_ = mux.Close()
