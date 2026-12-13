@@ -74,6 +74,12 @@ func TestSourceFrames(t *testing.T) {
 			if f.Keyframe != (i == 0) {
 				t.Errorf("frame %v keyframe = %v, want %v", i, f.Keyframe, i == 0)
 			}
+			if (f.Config != nil) != f.Keyframe {
+				t.Errorf("frame %v config = %v with keyframe = %v", i, f.Config, f.Keyframe)
+			}
+			if f.Config != nil && (f.Config.Width != 1280 || f.Config.Height != 720) {
+				t.Errorf("frame %v config = %+v, want 1280x720", i, f.Config)
+			}
 			end = f.PTS + f.Duration
 		}
 		if end != time.Second {

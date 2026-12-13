@@ -200,6 +200,13 @@ func (t *TrackSource) Run(ctx context.Context) error {
 		f.PTS = h.pts
 		f.Duration = h.duration
 		f.Keyframe = h.keyframe
+		if h.config != nil {
+			f.Config = &mrtp.VideoConfig{
+				Width:    h.config.Width,
+				Height:   h.config.Height,
+				InitData: slices.Clone(h.config.InitData),
+			}
+		}
 		f.Group, f.Object = o.GroupID, o.ObjectID
 		f.Ingress = received
 		if err := t.down.Write(p); err != nil {

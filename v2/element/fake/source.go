@@ -37,9 +37,8 @@ type Config struct {
 // Source emits the frames of a syncodec model in real time. Its first frame
 // is a keyframe.
 type Source struct {
-	driver     *syncodec.Driver
-	resolution syncodec.Resolution
-	duration   time.Duration
+	driver   *syncodec.Driver
+	duration time.Duration
 
 	pool *pipeline.Pool[mrtp.EncodedFrame]
 	down mrtp.Sink[mrtp.EncodedFrame]
@@ -66,8 +65,7 @@ func New(cfg Config) (*Source, error) {
 		return nil, err
 	}
 	s := &Source{
-		resolution: cfg.Codec.Resolution,
-		duration:   cfg.Duration,
+		duration: cfg.Duration,
 		pool: pipeline.NewPool(
 			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
 			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
@@ -78,13 +76,9 @@ func New(cfg Config) (*Source, error) {
 	return s, nil
 }
 
-// Format implements mrtp.Source. The size is the model's initial resolution.
+// Format implements mrtp.Source.
 func (s *Source) Format() mrtp.Format {
-	return mrtp.EncodedVideo{
-		Codec:  mrtp.Fake,
-		Width:  uint(s.resolution.Width),
-		Height: uint(s.resolution.Height),
-	}
+	return mrtp.EncodedVideo{Codec: mrtp.Fake}
 }
 
 // Connect implements mrtp.Source.
@@ -159,6 +153,12 @@ func (w *frameWriter) WriteFrame(f syncodec.Frame) {
 	frame.PTS = pts
 	frame.Duration = f.Duration
 	frame.Keyframe = f.KeyFrame || first
+	if frame.Keyframe {
+		frame.Config = &mrtp.VideoConfig{
+			Width:  uint(f.Resolution.Width),
+			Height: uint(f.Resolution.Height),
+		}
+	}
 	if err := w.down.Write(packet); err != nil {
 		w.cancel(err)
 	}

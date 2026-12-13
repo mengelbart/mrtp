@@ -61,21 +61,20 @@ func (f RawVideo) PlaneSizes() (luma, chroma int, err error) {
 }
 
 // EncodedVideo is the format of an edge carrying [EncodedFrame]. It carries no
-// frame rate, because the wire does not: each [EncodedFrame] times itself.
+// frame rate and no size, because each [EncodedFrame] times itself and
+// keyframes carry the [VideoConfig].
 type EncodedVideo struct {
-	Codec         Codec
-	Width, Height uint
+	Codec Codec
 }
 
 func (f EncodedVideo) String() string {
-	return fmt.Sprintf("%v %vx%v", f.Codec, f.Width, f.Height)
+	return fmt.Sprint(f.Codec)
 }
 
 // RTP is the format of an edge carrying [RTPPacket].
 type RTP struct {
 	Codec       Codec
 	PayloadType uint8
-	SSRC        uint32
 	ClockRate   uint32
 }
 

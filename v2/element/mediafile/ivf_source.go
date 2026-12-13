@@ -32,7 +32,9 @@ type IVFSource struct {
 	start         time.Time
 
 	format mrtp.EncodedVideo
-	pool   *pipeline.Pool[mrtp.EncodedFrame]
+	// width and height are the size in the file header.
+	width, height uint
+	pool          *pipeline.Pool[mrtp.EncodedFrame]
 }
 
 // isKeyframe reports whether data is a VP8 or VP9 key frame.
@@ -102,11 +104,9 @@ func NewIVFSource(reader io.ReadCloser) (*IVFSource, error) {
 		timebaseDen: binary.LittleEndian.Uint32(header[16:]),
 		timebaseNum: binary.LittleEndian.Uint32(header[20:]),
 		frames:      binary.LittleEndian.Uint32(header[ivfFrameCountOffset:]),
-		format: mrtp.EncodedVideo{
-			Codec:  codec,
-			Width:  uint(binary.LittleEndian.Uint16(header[12:])),
-			Height: uint(binary.LittleEndian.Uint16(header[14:])),
-		},
+		format:      mrtp.EncodedVideo{Codec: codec},
+		width:       uint(binary.LittleEndian.Uint16(header[12:])),
+		height:      uint(binary.LittleEndian.Uint16(header[14:])),
 		pool: pipeline.NewPool(
 			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
 			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
@@ -201,6 +201,9 @@ func (s *IVFSource) Pull(ctx context.Context) (mrtp.Packet[mrtp.EncodedFrame], e
 	value.PTS = pts
 	value.Duration = duration
 	value.Keyframe = isKeyframe(s.format.Codec, frame.data)
+	if value.Keyframe {
+		value.Config = &mrtp.VideoConfig{Width: s.width, Height: s.height}
+	}
 	return packet, nil
 }
 

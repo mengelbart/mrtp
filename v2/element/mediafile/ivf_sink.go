@@ -58,7 +58,7 @@ func (s *IVFSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
 	defer p.Release()
 	frame := p.Value()
 	if !s.headerWritten {
-		if err := s.writeFileHeader(); err != nil {
+		if err := s.writeFileHeader(frame.Config); err != nil {
 			return err
 		}
 		s.firstPTS = frame.PTS
@@ -81,7 +81,8 @@ func (s *IVFSink) Frames() uint64 {
 	return s.frames.Load()
 }
 
-func (s *IVFSink) writeFileHeader() error {
+// writeFileHeader takes the size from config, 0x0 if it is nil.
+func (s *IVFSink) writeFileHeader(config *mrtp.VideoConfig) error {
 	fourCC, err := fourCCFromCodec(s.format.Codec)
 	if err != nil {
 		return err
@@ -91,8 +92,10 @@ func (s *IVFSink) writeFileHeader() error {
 	binary.LittleEndian.PutUint16(header[4:], 0) // version
 	binary.LittleEndian.PutUint16(header[6:], ivfFileHeaderSize)
 	copy(header[8:], fourCC)
-	binary.LittleEndian.PutUint16(header[12:], uint16(s.format.Width))
-	binary.LittleEndian.PutUint16(header[14:], uint16(s.format.Height))
+	if config != nil {
+		binary.LittleEndian.PutUint16(header[12:], uint16(config.Width))
+		binary.LittleEndian.PutUint16(header[14:], uint16(config.Height))
+	}
 	binary.LittleEndian.PutUint32(header[16:], uint32(time.Second/ivfTimebase)) // timebase denominator
 	binary.LittleEndian.PutUint32(header[20:], 1)                               // timebase numerator
 	if _, err = s.writer.Write(header); err != nil {

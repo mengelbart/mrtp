@@ -29,7 +29,7 @@ func boundary(p *payload) bool { return p.marker }
 
 var (
 	rawFormat     = mrtp.RawVideo{Width: 1280, Height: 720, FrameRate: mrtp.FrameRate{Num: 60, Den: 1}}
-	encodedFormat = mrtp.EncodedVideo{Codec: mrtp.H264, Width: 1280, Height: 720}
+	encodedFormat = mrtp.EncodedVideo{Codec: mrtp.H264}
 )
 
 // counter is a push source of n packets, numbered from 0, with a boundary
@@ -153,11 +153,7 @@ func (d *doubler) Write(p mrtp.Packet[payload]) error {
 func (d *doubler) EndOfStream() error { return d.down.EndOfStream() }
 
 func (d *doubler) Format() mrtp.Format {
-	return mrtp.EncodedVideo{
-		Codec:  mrtp.H264,
-		Width:  d.in.Width,
-		Height: d.in.Height,
-	}
+	return mrtp.EncodedVideo{Codec: mrtp.H264}
 }
 
 func (d *doubler) Connect(s mrtp.Sink[payload]) error {

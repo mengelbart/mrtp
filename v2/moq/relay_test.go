@@ -289,7 +289,7 @@ func TestRelayIVF(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := mediafile.NewIVFSink(file)
-	if err := sink.Negotiate(mrtp.EncodedVideo{Codec: mrtp.VP8, Width: 64, Height: 48}); err != nil {
+	if err := sink.Negotiate(mrtp.EncodedVideo{Codec: mrtp.VP8}); err != nil {
 		t.Fatal(err)
 	}
 	pool := pipeline.NewPool(func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} }, func(*mrtp.EncodedFrame) {})
@@ -302,6 +302,7 @@ func TestRelayIVF(t *testing.T) {
 		}
 		p.Value().Data = append([]byte{tag}, make([]byte, 500)...)
 		p.Value().PTS = time.Duration(i) * 33 * time.Millisecond
+		p.Value().Config = &mrtp.VideoConfig{Width: 64, Height: 48}
 		if err := sink.Write(p); err != nil {
 			t.Fatal(err)
 		}

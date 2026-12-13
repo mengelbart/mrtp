@@ -21,7 +21,7 @@ func TestIVFRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	format := mrtp.EncodedVideo{Codec: mrtp.VP8, Width: 64, Height: 48}
+	format := mrtp.EncodedVideo{Codec: mrtp.VP8}
 	sink := NewIVFSink(file)
 	if err := sink.Negotiate(format); err != nil {
 		t.Fatal(err)
@@ -32,6 +32,7 @@ func TestIVFRoundTrip(t *testing.T) {
 	for i, payload := range payloads {
 		p := pool.Get()
 		p.Value().Data = payload
+		p.Value().Config = &mrtp.VideoConfig{Width: 64, Height: 48}
 		p.Value().PTS = time.Hour + time.Duration(i)*33*time.Millisecond
 		if err := sink.Write(p); err != nil {
 			t.Fatal(err)
@@ -70,6 +71,12 @@ func TestIVFRoundTrip(t *testing.T) {
 			}
 			if f.Keyframe != (i != 1) {
 				t.Fatalf("frame %v: keyframe %v", i, f.Keyframe)
+			}
+			if f.Keyframe && (f.Config == nil || f.Config.Width != 64 || f.Config.Height != 48) {
+				t.Fatalf("frame %v: config %+v, want 64x48", i, f.Config)
+			}
+			if !f.Keyframe && f.Config != nil {
+				t.Fatalf("frame %v: config %+v on a delta frame", i, f.Config)
 			}
 			p.Release()
 		}

@@ -32,6 +32,8 @@ type EncodedFrame struct {
 	Duration time.Duration
 
 	Keyframe bool
+	// Config is set on keyframes and nil otherwise.
+	Config *VideoConfig
 
 	// Group and Object locate the frame in its track: a group starts at a
 	// keyframe, and objects count from 0 within it.
@@ -40,6 +42,13 @@ type EncodedFrame struct {
 	Layer int
 	// Ingress is when the frame entered the relay or pipeline, zero if unknown.
 	Ingress time.Time
+}
+
+// VideoConfig is the configuration of the group a keyframe starts.
+type VideoConfig struct {
+	Width, Height uint
+	// InitData is codec initialization data, nil when the bitstream carries it.
+	InitData []byte
 }
 
 // RTPPacket is one marshalled RTP packet.
