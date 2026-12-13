@@ -99,6 +99,7 @@ func (s *Session) Publish(info TrackInfo) (*Track, error) {
 	t.ctl.init(len(t.caches.layers))
 	r.tracks[info.Name] = t
 	s.tracks[info.Name] = t
+	r.notifyLocked(t, true)
 	return t, nil
 }
 

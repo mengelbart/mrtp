@@ -81,5 +81,6 @@ func (t *Track) unpublishLocked() bool {
 	delete(r.tracks, t.info.Name)
 	delete(t.publisher.tracks, t.info.Name)
 	close(t.done)
+	r.notifyLocked(t, false)
 	return true
 }

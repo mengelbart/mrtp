@@ -50,6 +50,7 @@ type Relay struct {
 	sessions map[uint64]*Session
 	tracks   map[TrackName]*Track
 	closed   bool
+	hooks    []func(*Track, bool)
 
 	// runner runs the subscriber graphs and derived caches of all tracks,
 	// started by the first subscription.
@@ -97,6 +98,22 @@ func (r *Relay) NewSession(protocol string) (*Session, error) {
 		s.idle = time.AfterFunc(r.cfg.IdleTimeout, func() { _ = s.Close(ErrIdleTimeout) })
 	}
 	return s, nil
+}
+
+// OnTrack registers f to be called for each track that is published (true) or
+// unpublished (false) afterwards. f runs with the relay locked, in the order of
+// the events, so it must neither block nor call into the relay.
+func (r *Relay) OnTrack(f func(t *Track, published bool)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hooks = append(r.hooks, f)
+}
+
+// notifyLocked calls the track hooks.
+func (r *Relay) notifyLocked(t *Track, published bool) {
+	for _, f := range r.hooks {
+		f(t, published)
+	}
 }
 
 // Session returns the open session with the given id, or nil.

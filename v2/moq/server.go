@@ -97,7 +97,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 }
 
 // framesToObjects derives the object cache of a track from its frame cache.
-func (s *Server) framesToObjects(cur *pipeline.CacheCursor[mrtp.EncodedFrame]) (*pipeline.Graph, *pipeline.Cache[Object], error) {
+func (s *Server) framesToObjects(_ int, cur *pipeline.CacheCursor[mrtp.EncodedFrame]) (*pipeline.Graph, *pipeline.Cache[Object], error) {
 	cache := newObjectCache(s.cfg.Cache)
 	pump := pipeline.NewPump[mrtp.EncodedFrame]()
 	m := NewFrameToObject()

@@ -195,7 +195,7 @@ func TestBranchControlReachesTrack(t *testing.T) {
 	defer r.Close()
 	var cur *pipeline.CacheCursor[unit]
 	AddConverter(r, Converter[unit, other]{
-		Build: func(c *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+		Build: func(_ int, c *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
 			cur = c
 			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
 			_ = out.Negotiate(fmtA{"other"})

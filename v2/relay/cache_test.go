@@ -254,7 +254,7 @@ func TestConverterBranchRunsWhileSubscribed(t *testing.T) {
 	defer r.Close()
 	var built int
 	AddConverter(r, Converter[unit, other]{
-		Build: func(cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+		Build: func(_ int, cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
 			built++
 			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
 			_ = out.Negotiate(fmtA{"other"})
@@ -317,7 +317,7 @@ func TestSubscribeWithoutCache(t *testing.T) {
 
 func addToOther(r *Relay, built *int) {
 	AddConverter(r, Converter[unit, other]{
-		Build: func(cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+		Build: func(_ int, cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
 			*built++
 			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
 			_ = out.Negotiate(fmtA{"other"})
@@ -384,7 +384,7 @@ func TestConverterBranchFailureEndsSubscriptions(t *testing.T) {
 	r := New(Config{})
 	defer r.Close()
 	AddConverter(r, Converter[unit, other]{
-		Build: func(cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
+		Build: func(_ int, cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
 			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
 			_ = out.Negotiate(fmtA{"other"})
 			g := pipeline.NewGraph()
