@@ -95,6 +95,7 @@ func (s *Session) Publish(info TrackInfo) (*Track, error) {
 		done:      make(chan struct{}),
 	}
 	t.info.Layers = slices.Clone(info.Layers)
+	t.caches.init(len(info.Layers))
 	r.tracks[info.Name] = t
 	s.tracks[info.Name] = t
 	return t, nil
@@ -119,13 +120,19 @@ func (s *Session) Close(cause error) error {
 	}
 	s.cancel(cause)
 	delete(r.sessions, s.id)
+	var unpublished []*Track
 	for _, t := range s.tracks {
-		t.unpublishLocked()
+		if t.unpublishLocked() {
+			unpublished = append(unpublished, t)
+		}
 	}
 	cleanups := s.cleanups
 	s.cleanups = nil
 	r.mu.Unlock()
 
+	for _, t := range unpublished {
+		t.closeCaches()
+	}
 	var errs []error
 	for _, f := range slices.Backward(cleanups) {
 		errs = append(errs, f())

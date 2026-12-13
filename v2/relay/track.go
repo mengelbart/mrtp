@@ -31,6 +31,8 @@ type Track struct {
 	// done is closed when the track is unpublished.
 	done chan struct{}
 
+	caches trackCaches
+
 	// guarded by publisher.relay.mu
 	unpublished bool
 }
@@ -46,22 +48,37 @@ func (t *Track) Publisher() *Session { return t.publisher }
 // Done is closed when the track is unpublished.
 func (t *Track) Done() <-chan struct{} { return t.done }
 
-// Unpublish removes the track from the relay. It is safe to call more than
-// once.
+// Layer returns the index of the layer called name, -1 if there is none. A
+// single-layer track has layer 0 named "".
+func (t *Track) Layer(name string) int {
+	if len(t.info.Layers) == 0 && name == "" {
+		return 0
+	}
+	return slices.Index(t.info.Layers, name)
+}
+
+// Unpublish removes the track from the relay and ends the streams of its
+// caches. It is safe to call more than once.
 func (t *Track) Unpublish() {
 	r := t.publisher.relay
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	t.unpublishLocked()
+	ok := t.unpublishLocked()
+	r.mu.Unlock()
+	if ok {
+		t.closeCaches()
+	}
 }
 
-func (t *Track) unpublishLocked() {
+// unpublishLocked reports whether it unpublished the track. The caller closes
+// its caches after unlocking.
+func (t *Track) unpublishLocked() bool {
 	if t.unpublished {
-		return
+		return false
 	}
 	t.unpublished = true
 	r := t.publisher.relay
 	delete(r.tracks, t.info.Name)
 	delete(t.publisher.tracks, t.info.Name)
 	close(t.done)
+	return true
 }

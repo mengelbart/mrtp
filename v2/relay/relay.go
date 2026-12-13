@@ -4,10 +4,14 @@ package relay
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/mengelbart/mrtp/v2/pipeline"
 )
 
 var (
@@ -42,15 +46,37 @@ type Relay struct {
 	sessions map[uint64]*Session
 	tracks   map[TrackName]*Track
 	closed   bool
+
+	// runner runs the subscriber graphs and derived caches of all tracks,
+	// started by the first subscription.
+	runner    *pipeline.Runner
+	runCtx    context.Context
+	stop      context.CancelFunc
+	startOnce sync.Once
+
+	convMu     sync.Mutex
+	converters map[reflect.Type][]converter
 }
 
 // New returns an empty Relay.
 func New(cfg Config) *Relay {
+	ctx, stop := context.WithCancel(context.Background())
 	return &Relay{
-		cfg:      cfg,
-		sessions: map[uint64]*Session{},
-		tracks:   map[TrackName]*Track{},
+		cfg:        cfg,
+		sessions:   map[uint64]*Session{},
+		tracks:     map[TrackName]*Track{},
+		runner:     pipeline.NewRunner(),
+		runCtx:     ctx,
+		stop:       stop,
+		converters: map[reflect.Type][]converter{},
 	}
+}
+
+// startRunner runs the runner on first use.
+func (r *Relay) startRunner() {
+	r.startOnce.Do(func() {
+		go func() { _ = r.runner.Run(r.runCtx) }()
+	})
 }
 
 // NewSession registers a session of the named protocol.
@@ -111,5 +137,7 @@ func (r *Relay) Close() error {
 		errs = append(errs, s.Close(ErrClosed))
 		<-s.done
 	}
+	r.stop()
+	errs = append(errs, r.runner.Close())
 	return errors.Join(errs...)
 }
