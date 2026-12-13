@@ -39,7 +39,7 @@ type publisher struct {
 	tracks   []*track
 	resolver *streams.Resolver
 
-	// mu guards the fields below and the layers and downs of the tracks.
+	// mu guards the fields below and the layers of the tracks.
 	mu sync.Mutex
 	// fb records packets for transport-cc, nil if not negotiated.
 	fb      *feedback.Recorder
@@ -72,8 +72,6 @@ type track struct {
 	// caches and policies are the RTP caches of the layers.
 	caches   []*pipeline.Cache[mrtp.RTPPacket]
 	policies []*rtpPolicy
-	// downs is replaced as a whole on change.
-	downs []*downTrack
 }
 
 // trackCodec is a codec a track's publisher may send.
@@ -256,21 +254,13 @@ func (p *publisher) onRTP(in transport.Packet) {
 		p.touched = now
 	}
 	rx, ok := p.receive(pkt, len(in.Data), now)
-	var downs []*downTrack
-	if ok {
-		downs = rx.t.downs
-	}
 	p.mu.Unlock()
 
 	if touch {
 		p.client.rs.Touch()
 	}
-	if !ok {
-		return
-	}
-	p.write(rx)
-	for _, d := range downs {
-		d.forward(rx.layer, rx.pkt, now)
+	if ok {
+		p.write(rx)
 	}
 }
 
@@ -432,6 +422,8 @@ func (t *track) info() trackInfo {
 	}
 }
 
+func (t *track) relayTrack() *relay.Track { return t.rt }
+
 func (t *track) bitrate(i int, now time.Time) uint64 {
 	return t.rates.Bitrate(i, now)
 }
@@ -510,18 +502,6 @@ func (p *publisher) dueRTCP(now time.Time) [][]byte {
 		}
 	}
 	return out
-}
-
-func (t *track) subscribe(d *downTrack) {
-	t.pub.mu.Lock()
-	defer t.pub.mu.Unlock()
-	t.downs = append(slices.Clip(t.downs), d)
-}
-
-func (t *track) unsubscribe(d *downTrack) {
-	t.pub.mu.Lock()
-	defer t.pub.mu.Unlock()
-	t.downs = slices.DeleteFunc(slices.Clone(t.downs), func(x *downTrack) bool { return x == d })
 }
 
 func cmpOr(a, b uint8) uint8 {

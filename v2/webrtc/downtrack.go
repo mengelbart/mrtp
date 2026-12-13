@@ -1,15 +1,21 @@
 package webrtc
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mengelbart/mrtp/v2"
+	"github.com/mengelbart/mrtp/v2/pipeline"
+	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/mengelbart/mrtp/v2/webrtc/internal/forward"
 	"github.com/mengelbart/webrtc-go/jsep"
+	"github.com/mengelbart/webrtc-go/media/keyframe"
 	"github.com/mengelbart/webrtc-go/media/nack"
 	"github.com/mengelbart/webrtc-go/media/pacer"
 	"github.com/pion/rtcp"
@@ -25,9 +31,15 @@ const (
 	rtxMinInterval = 50 * time.Millisecond
 	// paddingSize is the padding of one probe packet.
 	paddingSize = 255
+	// keyRequestInterval is the minimum time between two keyframe requests of
+	// one downTrack.
+	keyRequestInterval = 100 * time.Millisecond
+	// defaultJoinMaxAge is Config.JoinMaxAge if that is zero.
+	defaultJoinMaxAge = 500 * time.Millisecond
 )
 
-// downTrack forwards one track to one subscriber.
+// downTrack forwards one track to one subscriber. It is the sink of a
+// subscriber graph that reads the track's layer caches.
 type downTrack struct {
 	sub           *subscriber
 	up            upstream
@@ -35,12 +47,24 @@ type downTrack struct {
 	ssrc, rtxSSRC uint32
 	pt, rtxPT     uint8
 
+	video bool
+
 	mu sync.Mutex
 	// pacer is nil until the subscriber accepted the track.
 	pacer *pacer.Pacer
 	rtx   bool
-	// sel and responder are nil for audio.
-	sel       *forward.Selector
+	// graph is the subscriber graph, nil until the track is accepted. cur is
+	// the cursor of its running graph.
+	graph *relay.Subscription
+	cur   *relay.LayerCursor[mrtp.RTPPacket]
+	// target is the layer to forward, always 0 for audio.
+	target int
+	// src is the SSRC forwarded, valid if hasSrc.
+	src    uint32
+	hasSrc bool
+	// lastRequest is when a keyframe was requested last.
+	lastRequest time.Time
+	// responder is nil for audio.
 	responder *nack.Responder
 	rw        *forward.Rewriter
 	// upSince is when the budget started to fit a higher layer, zero while
@@ -61,9 +85,7 @@ func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTra
 		rtxSSRC: rand.Uint32() | 1,
 		pt:      oc.pt,
 		rtxPT:   oc.rtxPT,
-	}
-	if t.kind == jsep.KindVideo {
-		d.sel = forward.NewSelector(t.kf, len(t.rids))
+		video:   t.kind == jsep.KindVideo,
 	}
 	d.rw = forward.NewRewriter(d.ssrc, t.codec.ClockRate)
 	return d
@@ -73,17 +95,59 @@ func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTra
 // track.
 func (d *downTrack) activate(p *pacer.Pacer, rtx bool) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.pacer != nil {
+		d.mu.Unlock()
 		return
 	}
 	d.pacer, d.rtx = p, rtx
-	if d.sel != nil {
+	if d.video {
 		cfg := nack.ResponderConfig{SSRC: d.ssrc}
 		if rtx {
 			cfg.RTX = &nack.RTX{SSRC: d.rtxSSRC, PayloadType: d.rtxPT}
 		}
 		d.responder = nack.NewResponder(cfg)
+	}
+	d.mu.Unlock()
+
+	log := d.sub.client.log
+	s, err := relay.SubscribeLayers(d.up.relayTrack(), relay.LayerConfig{MaxJoinAge: d.sub.joinAge}, d.build)
+	if err != nil {
+		log.Debug("subscribe", "track", d.info.name, "err", err)
+		return
+	}
+	d.mu.Lock()
+	d.graph = s
+	d.mu.Unlock()
+	go func() {
+		<-s.Done()
+		if err := s.Err(); err != nil {
+			log.Info("downtrack ended", "track", d.info.name, "err", err)
+		}
+	}()
+}
+
+// build makes the subscriber graph reading cur.
+func (d *downTrack) build(cur *relay.LayerCursor[mrtp.RTPPacket]) (*pipeline.Graph, error) {
+	d.mu.Lock()
+	d.cur = cur
+	cur.SetTarget(d.target)
+	d.mu.Unlock()
+	g := pipeline.NewGraph()
+	pump := pipeline.NewPump[mrtp.RTPPacket]()
+	if err := errors.Join(g.Attach(cur, pump), g.Connect[mrtp.RTPPacket](pump, d)); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// stop ends the subscriber graph.
+func (d *downTrack) stop() {
+	d.mu.Lock()
+	s := d.graph
+	d.graph = nil
+	d.mu.Unlock()
+	if s != nil {
+		s.Close()
 	}
 }
 
@@ -94,34 +158,59 @@ func (d *downTrack) active() bool {
 	return d.pacer != nil
 }
 
-// forward rewrites and enqueues a packet of layer i if that layer is
-// selected. While a layer switch waits, it asks the upstream for a keyframe.
-func (d *downTrack) forward(i int, pkt *rtp.Packet, now time.Time) {
-	d.mu.Lock()
-	layer, need := d.forwardLocked(i, pkt, now)
-	d.mu.Unlock()
-	if need {
-		d.control(mrtp.KeyFrameRequest{Layer: layer})
+// Negotiate implements mrtp.Sink. It accepts the codec the track was offered
+// with.
+func (d *downTrack) Negotiate(f mrtp.Format) error {
+	name, ok := formatCodec(f)
+	if !ok || name != strings.ToLower(d.info.codec.Name) {
+		return fmt.Errorf("subscriber has no payload type for %v", f)
 	}
+	return nil
 }
 
-// forwardLocked returns the layer to request a keyframe of, if any.
-func (d *downTrack) forwardLocked(i int, pkt *rtp.Packet, now time.Time) (layer int, need bool) {
-	if d.pacer == nil || !d.sub.conn.isReady() {
-		return 0, false
+// Write implements mrtp.Sink. It rewrites the packet and enqueues it in the
+// pacer, or drops it if the pacer's queue is full. While the forwarded source
+// has not sent a keyframe, it asks for one.
+func (d *downTrack) Write(p mrtp.Packet[mrtp.RTPPacket]) error {
+	defer p.Release()
+	pkt := &rtp.Packet{}
+	if err := pkt.Unmarshal(p.Value().Data); err != nil {
+		return nil
 	}
-	if d.sel == nil {
+	now := time.Now()
+	d.mu.Lock()
+	cur := d.cur
+	layer := 0
+	if cur != nil {
+		layer, _ = cur.Current()
+	}
+	need, err := d.writeLocked(pkt, now)
+	need = need && now.Sub(d.lastRequest) >= keyRequestInterval
+	if need {
+		d.lastRequest = now
+	}
+	d.mu.Unlock()
+	if need {
+		d.control(cur, mrtp.KeyFrameRequest{Layer: layer})
+	}
+	return err
+}
+
+// writeLocked forwards pkt. need is set if the source has to send a keyframe
+// first.
+func (d *downTrack) writeLocked(pkt *rtp.Packet, now time.Time) (need bool, err error) {
+	if d.pacer == nil || !d.sub.conn.isReady() {
+		return false, nil
+	}
+	if !d.hasSrc || pkt.SSRC != d.src {
+		if d.video && !keyframe.Starts(d.info.kf, pkt.Payload) {
+			return true, nil
+		}
+		if d.video {
+			d.sub.client.log.Debug("layer switch", "track", d.info.name, "ssrc", pkt.SSRC)
+		}
+		d.src, d.hasSrc = pkt.SSRC, true
 		d.rw.Switch(pkt.SSRC)
-	} else {
-		fwd, switched := d.sel.Process(i, pkt)
-		layer, need = d.sel.Pending()
-		if !fwd {
-			return layer, need
-		}
-		if switched {
-			d.sub.client.log.Debug("layer switch", "track", d.info.name, "rid", d.info.rids[i])
-			d.rw.Switch(pkt.SSRC)
-		}
 	}
 	h := rtp.Header{
 		Version:        2,
@@ -132,7 +221,7 @@ func (d *downTrack) forwardLocked(i int, pkt *rtp.Packet, now time.Time) (layer 
 		SSRC:           pkt.SSRC,
 	}
 	if !d.rw.Rewrite(&h, now) {
-		return layer, need
+		return false, nil
 	}
 	out := &rtp.Packet{Header: h, Payload: slices.Clone(pkt.Payload)}
 	if len(out.Payload) == 0 {
@@ -142,12 +231,29 @@ func (d *downTrack) forwardLocked(i int, pkt *rtp.Packet, now time.Time) (layer 
 		d.responder.Record(out, now)
 	}
 	d.lastTS, d.sent = h.Timestamp, true
-	d.enqueueLocked(out)
-	return layer, need
+	if err := d.pacer.Enqueue(out); err != nil {
+		if errors.Is(err, pacer.ErrQueueFull) {
+			d.sub.client.log.Debug("drop", "track", d.info.name, "err", err)
+			return false, nil
+		}
+		return false, err
+	}
+	return false, nil
 }
 
-func (d *downTrack) control(e mrtp.ControlEvent) {
-	if err := d.up.Control(e); err != nil {
+// EndOfStream implements mrtp.Sink.
+func (d *downTrack) EndOfStream() error { return nil }
+
+// Close implements mrtp.Element. The subscriber graph's elements are closed on
+// every resubscription, so it does nothing, see stop.
+func (d *downTrack) Close() error { return nil }
+
+// control sends e through cur to the publisher.
+func (d *downTrack) control(cur *relay.LayerCursor[mrtp.RTPPacket], e mrtp.ControlEvent) {
+	if cur == nil {
+		return
+	}
+	if err := cur.Control(e); err != nil {
 		d.sub.client.log.Debug("control", "track", d.info.name, "event", e, "err", err)
 	}
 }
@@ -196,27 +302,34 @@ func (d *downTrack) probe() int {
 // requestKeyframe forwards a keyframe request of the subscriber to the
 // forwarded layer.
 func (d *downTrack) requestKeyframe() {
-	if d.sel == nil {
+	if !d.video {
 		return
 	}
 	d.mu.Lock()
-	layer, ok := d.sel.Current()
-	d.mu.Unlock()
-	if ok {
-		d.control(mrtp.KeyFrameRequest{Layer: layer})
+	cur := d.cur
+	if cur == nil {
+		d.mu.Unlock()
+		return
 	}
+	layer, ok := cur.Current()
+	if !ok {
+		layer = cur.Target()
+	}
+	d.mu.Unlock()
+	d.control(cur, mrtp.KeyFrameRequest{Layer: layer})
 }
 
 // allocate selects the video layer for a budget in bit/s. It returns the rate
 // of the forwarded layer and the rate the next higher layer needs, which
-// equals current on the highest active layer.
+// equals current on the highest active layer. While the first packet or a
+// switch to the target layer waits for its next group, it asks for a keyframe
+// of that layer.
 func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.sel == nil {
+	if !d.video {
 		return 0, 0
 	}
-	n := d.sel.Layers()
+	d.mu.Lock()
+	n := len(d.info.rids)
 	fit := func(b uint64) int {
 		best := 0
 		for i := range n {
@@ -226,7 +339,7 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 		}
 		return best
 	}
-	prev := d.sel.Target()
+	prev := d.target
 	headroom := budget
 	if budget != math.MaxUint64 {
 		headroom = budget / 10 * 9
@@ -246,17 +359,32 @@ func (d *downTrack) allocate(budget uint64, now time.Time) (current, wanted uint
 	default:
 		d.upSince = time.Time{}
 	}
-	d.sel.SetTarget(target)
-
-	cur, ok := d.sel.Current()
+	d.target = target
+	cur := d.cur
+	if cur == nil {
+		d.mu.Unlock()
+		return 0, 0
+	}
+	cur.SetTarget(target)
+	layer, ok := cur.Current()
+	need := (!ok || layer != target) && now.Sub(d.lastRequest) >= keyRequestInterval
+	if need {
+		d.lastRequest = now
+	}
+	d.mu.Unlock()
+	if need {
+		d.control(cur, mrtp.KeyFrameRequest{Layer: target})
+	}
 	if !ok {
 		return 0, 0
 	}
-	current = d.up.bitrate(cur, now)
-	for i := cur + 1; i < n; i++ {
+	current = d.up.bitrate(layer, now)
+	for i := layer + 1; i < n; i++ {
 		if r := d.up.bitrate(i, now); r > 0 {
 			return current, r / 9 * 10
 		}
 	}
 	return current, current
 }
+
+var _ mrtp.Sink[mrtp.RTPPacket] = (*downTrack)(nil)

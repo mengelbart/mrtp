@@ -25,6 +25,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/mengelbart/cca/rtpcc"
 	"github.com/mengelbart/mrtp/v2/pipeline"
@@ -47,6 +48,11 @@ type Config struct {
 	Controller rtpcc.NewControllerFunc
 	// Cache bounds the RTP cache of each layer of a published track.
 	Cache pipeline.CacheConfig
+	// JoinMaxAge is how long ago a layer's newest group may have started
+	// for a new subscriber to start at it. Older, the subscriber waits for
+	// the next group and asks for a keyframe. Default 500ms, negative always
+	// starts at the newest group.
+	JoinMaxAge time.Duration
 	// Origins are the web origins allowed to open the signaling WebSocket,
 	// "*" allows any. Requests without Origin and from the server's own host
 	// are always allowed.
@@ -77,6 +83,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Transport.Mux == nil {
 		return nil, errors.New("webrtc: Config.Transport.Mux is required")
+	}
+	if cfg.JoinMaxAge == 0 {
+		cfg.JoinMaxAge = defaultJoinMaxAge
 	}
 	if cfg.Transport.Certificate == nil {
 		cert, err := transport.GenerateCertificate()

@@ -1,6 +1,5 @@
 // Package forward holds the per-subscriber parts of RTP forwarding: mapping
-// switching sources onto one output stream, choosing a simulcast layer and
-// measuring layer rates.
+// switching sources onto one output stream and measuring layer rates.
 package forward
 
 import (

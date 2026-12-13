@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mengelbart/webrtc-go/media/keyframe"
 	"github.com/pion/rtp"
 )
 
@@ -72,72 +71,6 @@ func TestRewriterLongStream(t *testing.T) {
 	h := hdr(1, seq-5, 0)
 	if !r.Rewrite(&h, now) {
 		t.Fatal("reordered packet dropped")
-	}
-}
-
-// vp8 returns a VP8 payload, a keyframe start if key is set.
-func vp8(key bool) []byte {
-	if key {
-		return []byte{0x10, 0x00, 0x9d, 0x01, 0x2a}
-	}
-	return []byte{0x10, 0x01, 0x00, 0x00}
-}
-
-func TestSelector(t *testing.T) {
-	s := NewSelector(keyframe.VP8, 2)
-	pkt := func(ssrc uint32, key bool) *rtp.Packet {
-		return &rtp.Packet{Header: rtp.Header{SSRC: ssrc}, Payload: vp8(key)}
-	}
-	if fwd, _ := s.Process(0, pkt(10, false)); fwd {
-		t.Fatal("forwarded before keyframe")
-	}
-	if layer, ok := s.Pending(); !ok || layer != 0 {
-		t.Fatalf("Pending = %d, %v", layer, ok)
-	}
-	if fwd, sw := s.Process(0, pkt(10, true)); !fwd || !sw {
-		t.Fatal("keyframe of target not forwarded as switch")
-	}
-	if fwd, _ := s.Process(1, pkt(20, true)); fwd {
-		t.Fatal("other layer forwarded")
-	}
-	s.SetTarget(1)
-	if fwd, _ := s.Process(1, pkt(20, false)); fwd {
-		t.Fatal("switched without keyframe")
-	}
-	if fwd, _ := s.Process(0, pkt(10, false)); !fwd {
-		t.Fatal("current layer not forwarded while switch waits")
-	}
-	if layer, ok := s.Pending(); !ok || layer != 1 {
-		t.Fatalf("Pending = %d, %v", layer, ok)
-	}
-	if fwd, sw := s.Process(1, pkt(20, true)); !fwd || !sw {
-		t.Fatal("switch not done at keyframe")
-	}
-	if fwd, _ := s.Process(0, pkt(10, true)); fwd {
-		t.Fatal("old layer forwarded after switch")
-	}
-	if _, ok := s.Pending(); ok {
-		t.Fatal("pending after switch")
-	}
-
-	// The current layer moves to a new SSRC.
-	if fwd, _ := s.Process(1, pkt(30, false)); fwd {
-		t.Fatal("new source forwarded before keyframe")
-	}
-	if layer, ok := s.Pending(); !ok || layer != 1 {
-		t.Fatalf("Pending = %d, %v", layer, ok)
-	}
-	if fwd, sw := s.Process(1, pkt(30, true)); !fwd || !sw {
-		t.Fatal("new source not forwarded as switch at keyframe")
-	}
-	if fwd, _ := s.Process(1, pkt(20, false)); fwd {
-		t.Fatal("old source forwarded after switch")
-	}
-	if fwd, _ := s.Process(1, pkt(30, false)); !fwd {
-		t.Fatal("new source not forwarded")
-	}
-	if _, ok := s.Pending(); ok {
-		t.Fatal("pending after source switch")
 	}
 }
 

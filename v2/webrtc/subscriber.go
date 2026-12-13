@@ -36,6 +36,8 @@ type subscriber struct {
 	client    *client
 	conn      *connection
 	sessionID uint64
+	// joinAge is Config.JoinMaxAge.
+	joinAge time.Duration
 
 	mu       sync.Mutex
 	sections []*section
@@ -55,7 +57,13 @@ type subscriber struct {
 }
 
 func newSubscriber(c *client, conn *connection) *subscriber {
-	s := &subscriber{client: c, conn: conn, sessionID: rand.Uint64() >> 1, pts: map[codecConfig]outCodec{}}
+	s := &subscriber{
+		client:    c,
+		conn:      conn,
+		sessionID: rand.Uint64() >> 1,
+		joinAge:   c.srv.cfg.JoinMaxAge,
+		pts:       map[codecConfig]outCodec{},
+	}
 	conn.t.OnRTCP(s.onRTCP)
 	return s
 }
@@ -74,7 +82,6 @@ func (s *subscriber) add(ups []upstream) {
 		d := newDownTrack(s, up, t, oc)
 		mid := strconv.Itoa(len(s.sections))
 		s.sections = append(s.sections, &section{mid: mid, media: subscribeMedia(mid, d), down: d})
-		up.subscribe(d)
 		s.changed = true
 	}
 }
@@ -118,14 +125,18 @@ func (s *subscriber) payloadTypesLocked(t trackInfo) (oc outCodec, ok bool) {
 // remove unsubscribes from ups.
 func (s *subscriber) remove(ups []upstream) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var removed []*downTrack
 	for _, sec := range s.sections {
 		if d := sec.down; d != nil && slices.Contains(ups, d.up) {
-			d.up.unsubscribe(d)
+			removed = append(removed, d)
 			sec.down = nil
 			sec.media = inactive(sec.media)
 			s.changed = true
 		}
+	}
+	s.mu.Unlock()
+	for _, d := range removed {
+		d.stop()
 	}
 }
 
@@ -223,9 +234,10 @@ func (s *subscriber) addCandidate(c string) error {
 
 func (s *subscriber) close() {
 	s.mu.Lock()
+	var removed []*downTrack
 	for _, sec := range s.sections {
 		if sec.down != nil {
-			sec.down.up.unsubscribe(sec.down)
+			removed = append(removed, sec.down)
 			sec.down = nil
 		}
 	}
@@ -233,6 +245,9 @@ func (s *subscriber) close() {
 		s.cancel()
 	}
 	s.mu.Unlock()
+	for _, d := range removed {
+		d.stop()
+	}
 	s.conn.close()
 }
 
