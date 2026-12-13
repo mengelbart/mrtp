@@ -1,5 +1,5 @@
 // Package webrtc is the relay's WebRTC adapter, built on the public packages
-// of github.com/mengelbart/webrtc-go.
+// of github.com/mengelbart/rtc.
 //
 // Clients connect to a signaling WebSocket and join a room. Each client has
 // two ICE-lite connections: a publisher connection the client offers, and a
@@ -34,7 +34,7 @@ import (
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/webrtc-go/transport"
+	"github.com/mengelbart/rtc/transport"
 	"golang.org/x/net/websocket"
 )
 

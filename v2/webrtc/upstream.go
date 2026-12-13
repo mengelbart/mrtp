@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/webrtc-go/jsep"
-	"github.com/mengelbart/webrtc-go/media/keyframe"
+	"github.com/mengelbart/rtc/jsep"
+	"github.com/mengelbart/rtc/media/keyframe"
 )
 
 // trackInfo describes the media a downTrack forwards.

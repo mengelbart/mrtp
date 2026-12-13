@@ -8,8 +8,8 @@ import (
 
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/webrtc-go/jsep"
-	"github.com/mengelbart/webrtc-go/media/keyframe"
+	"github.com/mengelbart/rtc/jsep"
+	"github.com/mengelbart/rtc/media/keyframe"
 )
 
 // audioMinGroups is the least number of packets an audio cache keeps, since

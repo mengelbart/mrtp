@@ -19,7 +19,7 @@ import (
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	mwebrtc "github.com/mengelbart/mrtp/v2/webrtc"
-	"github.com/mengelbart/webrtc-go/transport"
+	"github.com/mengelbart/rtc/transport"
 	"github.com/quic-go/quic-go"
 )
 

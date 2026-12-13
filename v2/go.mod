@@ -6,8 +6,8 @@ require (
 	github.com/mengelbart/cca v0.0.0-20261212112729-6a1ea9a66b51
 	github.com/mengelbart/moqtransport v0.5.0
 	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee
+	github.com/mengelbart/rtc v0.0.0-20261213184758-0bf03b381357
 	github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d
-	github.com/mengelbart/webrtc-go v0.0.0-20261213171233-560d880eab0f
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6
 	github.com/quic-go/quic-go v0.66.0

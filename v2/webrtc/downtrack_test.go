@@ -12,9 +12,9 @@ import (
 
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/webrtc-go/jsep"
-	"github.com/mengelbart/webrtc-go/media/pacer"
-	"github.com/mengelbart/webrtc-go/transport"
+	"github.com/mengelbart/rtc/jsep"
+	"github.com/mengelbart/rtc/media/pacer"
+	"github.com/mengelbart/rtc/transport"
 	"github.com/pion/rtp"
 )
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
-	"github.com/mengelbart/webrtc-go/media/keyframe"
+	"github.com/mengelbart/rtc/media/keyframe"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 )

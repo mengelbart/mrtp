@@ -13,7 +13,7 @@ import (
 	"github.com/mengelbart/mrtp/v2/element/rtp"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/webrtc-go/jsep"
+	"github.com/mengelbart/rtc/jsep"
 )
 
 // depacketizeWait is how long the depacketizer of a bridged track waits for a

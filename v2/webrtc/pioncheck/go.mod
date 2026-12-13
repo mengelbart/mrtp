@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/mengelbart/cca v0.0.0-20261212112729-6a1ea9a66b51
 	github.com/mengelbart/mrtp/v2 v2.0.0
-	github.com/mengelbart/webrtc-go v0.0.0-20261212160733-8a9b1a3d0675
+	github.com/mengelbart/rtc v0.0.0-20261213184758-0bf03b381357
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/interceptor v0.1.51
 	github.com/pion/rtcp v1.2.20

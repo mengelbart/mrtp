@@ -9,9 +9,9 @@ import (
 	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
-	"github.com/mengelbart/webrtc-go/jsep"
-	"github.com/mengelbart/webrtc-go/media/keyframe"
-	"github.com/mengelbart/webrtc-go/media/streams"
+	"github.com/mengelbart/rtc/jsep"
+	"github.com/mengelbart/rtc/media/keyframe"
+	"github.com/mengelbart/rtc/media/streams"
 	"github.com/pion/rtp"
 )
 

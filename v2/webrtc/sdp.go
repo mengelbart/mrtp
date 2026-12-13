@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mengelbart/webrtc-go/jsep"
-	"github.com/mengelbart/webrtc-go/media/keyframe"
-	"github.com/mengelbart/webrtc-go/transport"
+	"github.com/mengelbart/rtc/jsep"
+	"github.com/mengelbart/rtc/media/keyframe"
+	"github.com/mengelbart/rtc/transport"
 )
 
 // outCodec holds the payload types the server sends a codec configuration

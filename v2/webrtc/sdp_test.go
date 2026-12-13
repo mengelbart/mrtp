@@ -3,7 +3,7 @@ package webrtc
 import (
 	"testing"
 
-	"github.com/mengelbart/webrtc-go/jsep"
+	"github.com/mengelbart/rtc/jsep"
 )
 
 func TestPickCodecFollowsOfferOrder(t *testing.T) {

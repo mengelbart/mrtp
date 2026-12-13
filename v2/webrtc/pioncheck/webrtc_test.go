@@ -17,7 +17,7 @@ import (
 	"github.com/mengelbart/cca/registry"
 	"github.com/mengelbart/mrtp/v2/relay"
 	mwebrtc "github.com/mengelbart/mrtp/v2/webrtc"
-	"github.com/mengelbart/webrtc-go/transport"
+	"github.com/mengelbart/rtc/transport"
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
