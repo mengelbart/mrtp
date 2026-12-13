@@ -13,6 +13,7 @@ const (
 	H264 Codec = iota
 	VP8
 	VP9
+	AV1
 
 	// Fake is a synthetic codec for RTP-only experiments. Its frames carry no
 	// real media, only a size and a timestamp. Not every pipeline supports it.
@@ -28,6 +29,8 @@ func NewCodec(s string) (Codec, error) {
 		return VP8, nil
 	case "VP9":
 		return VP9, nil
+	case "AV1":
+		return AV1, nil
 	case "FAKE":
 		return Fake, nil
 	}
@@ -55,6 +58,8 @@ func (c Codec) String() string {
 		return "VP8"
 	case VP9:
 		return "VP9"
+	case AV1:
+		return "AV1"
 	case Fake:
 		return "FAKE"
 	}
