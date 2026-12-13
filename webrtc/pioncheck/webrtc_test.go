@@ -496,7 +496,7 @@ func TestJoinErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ws.Close()
+	defer func() { _ = ws.Close() }()
 	for _, tc := range []struct {
 		m    mwebrtc.Message
 		want string
@@ -520,7 +520,7 @@ func TestJoinErrors(t *testing.T) {
 	}
 
 	if ws, err := websocket.Dial(r.url, "", "http://example.com/"); err == nil {
-		ws.Close()
+		_ = ws.Close()
 		t.Error("foreign origin accepted")
 	}
 }

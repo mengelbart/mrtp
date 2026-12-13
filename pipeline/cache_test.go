@@ -42,7 +42,7 @@ func newCacheEnv(t *testing.T, cfg CacheConfig, p CachePolicy[item]) *cacheEnv {
 	t.Helper()
 	e := &cacheEnv{t: t, pool: newItemPool(), cache: NewCache(cfg, p)}
 	t.Cleanup(func() {
-		e.cache.Close()
+		_ = e.cache.Close()
 		if n := e.pool.Outstanding(); n != 0 {
 			t.Errorf("%v packets outstanding after Close", n)
 		}
@@ -240,8 +240,8 @@ func TestCacheEndOfStream(t *testing.T) {
 	e := newCacheEnv(t, CacheConfig{}, itemPolicy{})
 	e.append(0, 1)
 	cur := e.cache.Cursor()
-	e.cache.EndOfStream()
-	e.cache.EndOfStream()
+	_ = e.cache.EndOfStream()
+	_ = e.cache.EndOfStream()
 	wantEntry(t, cur, 0, 0)
 	if _, err := cur.Pull(context.Background()); err != io.EOF {
 		t.Fatalf("Pull after end: %v, want io.EOF", err)
@@ -257,8 +257,8 @@ func TestCacheCloseReleasesPackets(t *testing.T) {
 	e.append(0, 1)
 	e.append(1, 1)
 	cur := e.cache.Cursor()
-	e.cache.Close()
-	e.cache.Close()
+	_ = e.cache.Close()
+	_ = e.cache.Close()
 	if n := e.pool.Outstanding(); n != 0 {
 		t.Fatalf("%v packets outstanding after Close, want 0", n)
 	}
@@ -391,7 +391,7 @@ func TestCacheConcurrentCursors(t *testing.T) {
 	for i := range 500 {
 		e.write(1, i%5 == 0)
 	}
-	e.cache.Close()
+	_ = e.cache.Close()
 	wg.Wait()
 }
 

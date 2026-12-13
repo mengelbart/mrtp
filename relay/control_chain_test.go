@@ -10,7 +10,7 @@ import (
 
 func TestControlCrossesConverters(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, _ := publishLayers(t, r, "lo", "hi")
@@ -45,7 +45,7 @@ func TestControlCrossesConverters(t *testing.T) {
 
 func TestDemandOfDerivedSubscriptionsReachesPublisher(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, _ := publishLayers(t, r, "lo", "hi")
@@ -78,7 +78,7 @@ func TestDemandOfDerivedSubscriptionsReachesPublisher(t *testing.T) {
 
 func TestControlReachesLinkedUpstreamsOfNativeCache(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, caches := publishUnits(t, r)

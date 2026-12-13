@@ -149,7 +149,7 @@ func waitDone(t *testing.T, s *Subscription) {
 
 func TestSubscribeReadsNativeCache(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	if CacheOf[unit](track, 0) != c || CacheOf[other](track, 0) != nil {
 		t.Fatal("CacheOf does not return the native cache by unit")
@@ -186,7 +186,7 @@ func TestSubscribeReadsNativeCache(t *testing.T) {
 
 func TestSubscriptionResubscribesOnFormatChange(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	col := newCollector[unit](func(u *unit) int { return u.v }, nil)
 	s, err := Subscribe(track, 0, pumpTo[unit](col))
@@ -211,7 +211,7 @@ func TestSubscriptionResubscribesOnFormatChange(t *testing.T) {
 
 func TestSubscriptionEndsOnRejectedFormat(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	col := newCollector[unit](func(u *unit) int { return u.v }, func(f mrtp.Format) bool { return f == fmtA{"a"} })
 	s, err := Subscribe(track, 0, pumpTo[unit](col))
@@ -251,7 +251,7 @@ func (c *toOther) Close() error       { return nil }
 
 func TestConverterBranchRunsWhileSubscribed(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var built int
 	AddConverter(r, Converter[unit, other]{
 		Build: func(_ int, cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
@@ -308,7 +308,7 @@ func TestConverterBranchRunsWhileSubscribed(t *testing.T) {
 
 func TestSubscribeWithoutCache(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, _ := publishUnits(t, r)
 	if _, err := Subscribe(track, 0, pumpTo[other](newCollector[other](func(o *other) int { return o.v }, nil))); !errors.Is(err, ErrNoCache) {
 		t.Fatalf("Subscribe = %v, want %v", err, ErrNoCache)
@@ -334,7 +334,7 @@ func addToOther(r *Relay, built *int) {
 
 func TestConverterBranchSurvivesFormatChange(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var built int
 	addToOther(r, &built)
 	track, c := publishUnits(t, r)
@@ -382,7 +382,7 @@ func (*failingToOther) Write(p mrtp.Packet[unit]) error {
 
 func TestConverterBranchFailureEndsSubscriptions(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	AddConverter(r, Converter[unit, other]{
 		Build: func(_ int, cur *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
 			out := pipeline.NewCache(pipeline.CacheConfig{}, otherPolicy{})
@@ -410,7 +410,7 @@ func TestConverterBranchFailureEndsSubscriptions(t *testing.T) {
 
 func TestConverterBranchEndsWithTrack(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var built int
 	addToOther(r, &built)
 	track, c := publishUnits(t, r)

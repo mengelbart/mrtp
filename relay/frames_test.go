@@ -32,7 +32,7 @@ var encoded = mrtp.EncodedVideo{Codec: mrtp.Fake}
 
 func TestPublishFramesStampsFrames(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, caches, err := PublishFrames(openSession(t, r),
 		TrackInfo{Name: TrackName{Namespace: "ns", Name: "v"}, Format: encoded, Layers: []string{"q", "h"}},
 		pipeline.CacheConfig{})
@@ -70,7 +70,7 @@ func TestPublishFramesStampsFrames(t *testing.T) {
 
 func TestPublishFramesFromPipeline(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, caches, err := PublishFrames(openSession(t, r),
 		TrackInfo{Name: TrackName{Namespace: "ns", Name: "v"}, Format: encoded},
 		pipeline.CacheConfig{})
@@ -109,7 +109,7 @@ func TestPublishFramesFromPipeline(t *testing.T) {
 
 func TestPublishFramesRejectsExistingTrack(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	s := openSession(t, r)
 	info := TrackInfo{Name: TrackName{Namespace: "ns", Name: "v"}}
 	if _, _, err := PublishFrames(s, info, pipeline.CacheConfig{}); err != nil {

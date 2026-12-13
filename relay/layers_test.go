@@ -78,7 +78,7 @@ func (s *layerSink) layersOf() []int {
 
 func TestLayerCursorSwitchesAtNextGroup(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishLayered(t, r, 2)
 	write(t, c[0], 1, true)
 	write(t, c[1], 101, true)
@@ -127,7 +127,7 @@ func TestLayerCursorSwitchesAtNextGroup(t *testing.T) {
 
 func TestLayerCursorWaitsForTargetLayer(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishLayered(t, r, 2)
 	sink := newLayerSink(nil)
 	s, err := SubscribeLayers(track, LayerConfig{}, sink.build)
@@ -170,7 +170,7 @@ func TestLayerCursorJoinsFreshGroup(t *testing.T) {
 		}
 
 		cur := newLayerCursor([]*pipeline.Cache[unit]{a, b}, cfg, 0, 0, false)
-		defer cur.Close()
+		defer func(c *LayerCursor[unit]) { _ = c.Close() }(cur)
 		write(t, a, 3, true)
 		if v := pull(cur); v != 3 {
 			t.Fatalf("got %d, want the next group of a stale layer", v)
@@ -178,7 +178,7 @@ func TestLayerCursorJoinsFreshGroup(t *testing.T) {
 
 		// SetTarget before the first packet joins the target the same way.
 		cur = newLayerCursor([]*pipeline.Cache[unit]{a, b}, cfg, 0, 0, false)
-		defer cur.Close()
+		defer func(c *LayerCursor[unit]) { _ = c.Close() }(cur)
 		cur.SetTarget(1)
 		write(t, b, 11, true)
 		if v := pull(cur); v != 11 {
@@ -187,7 +187,7 @@ func TestLayerCursorJoinsFreshGroup(t *testing.T) {
 
 		// A fresh group is joined at its start.
 		cur = newLayerCursor([]*pipeline.Cache[unit]{a, b}, cfg, 0, 0, false)
-		defer cur.Close()
+		defer func(c *LayerCursor[unit]) { _ = c.Close() }(cur)
 		if v := pull(cur); v != 3 {
 			t.Fatalf("got %d, want the start of the fresh group", v)
 		}
@@ -196,7 +196,7 @@ func TestLayerCursorJoinsFreshGroup(t *testing.T) {
 
 func TestLayerCursorFormatChange(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishLayered(t, r, 2)
 	write(t, c[0], 1, true)
 	sink := newLayerSink(nil)
@@ -240,7 +240,7 @@ func TestLayerCursorFormatChange(t *testing.T) {
 
 func TestSubscribeLayersLifecycle(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishLayered(t, r, 2)
 	write(t, c[0], 1, true)
 	sink := newLayerSink(func(f mrtp.Format) bool { return f == fmtA{"a"} })
@@ -264,7 +264,7 @@ func TestSubscribeLayersLifecycle(t *testing.T) {
 
 func TestSubscribeLayersRejectedFormatEnds(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishLayered(t, r, 1)
 	write(t, c[0], 1, true)
 	sink := newLayerSink(func(f mrtp.Format) bool { return f == fmtA{"a"} })
@@ -283,7 +283,7 @@ func TestSubscribeLayersRejectedFormatEnds(t *testing.T) {
 
 func TestSubscribeLayersWithoutCache(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, _ := publishLayered(t, r, 2)
 	_, err := SubscribeLayers(track, LayerConfig{}, func(cur *LayerCursor[other]) (*pipeline.Graph, error) { return pipeline.NewGraph(), nil })
 	if !errors.Is(err, ErrNoCache) {
@@ -298,7 +298,7 @@ func TestLayerCursorDrainsActiveBeforeSwitch(t *testing.T) {
 		_ = c.Negotiate(fmtA{"a"})
 	}
 	cur := newLayerCursor([]*pipeline.Cache[unit]{a, b}, LayerConfig{}, 0, 0, false)
-	defer cur.Close()
+	defer func() { _ = cur.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	pull := func() (int, int) {

@@ -95,9 +95,10 @@ func TestDownTrackWriteDropsWhenQueueFull(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = p.Run(ctx) }()
 	defer cancel()
-	got := sent.wait(t, 2)
+	sent.wait(t, 2)
 	time.Sleep(20 * time.Millisecond)
-	if got = sent.wait(t, 2); len(got) != 2 {
+	got := sent.wait(t, 2)
+	if len(got) != 2 {
 		t.Fatalf("sent %d packets, want the 2 that fit the queue", len(got))
 	}
 	if got[0].SSRC != d.ssrc || got[0].PayloadType != 100 || got[1].SequenceNumber != got[0].SequenceNumber+1 {
@@ -119,9 +120,9 @@ func TestDownTrackWaitsForKeyframe(t *testing.T) {
 	_ = d.Write(rtpPacket(t, 8, 10, 3000, vp8Delta))
 	_ = d.Write(rtpPacket(t, 8, 11, 3000, vp8Key))
 	_ = d.Write(rtpPacket(t, 8, 12, 4000, vp8Delta))
-	got := sent.wait(t, 4)
+	sent.wait(t, 4)
 	time.Sleep(20 * time.Millisecond)
-	got = sent.wait(t, 4)
+	got := sent.wait(t, 4)
 	if len(got) != 4 {
 		t.Fatalf("sent %d packets, want 4", len(got))
 	}
@@ -191,7 +192,7 @@ func TestDownTrackSwitchesLayers(t *testing.T) {
 	p.feed(t, rtpData(t, 96, 200, 3, 7000, vp8Key))
 	p.feed(t, rtpData(t, 96, 200, 4, 7000, vp8Delta))
 	p.feed(t, rtpData(t, 96, 100, 4, 7000, vp8Delta))
-	got = sent.wait(t, 5)
+	sent.wait(t, 5)
 	time.Sleep(20 * time.Millisecond)
 	got = sent.wait(t, 5)
 	if len(got) != 5 {

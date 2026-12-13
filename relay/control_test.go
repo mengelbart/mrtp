@@ -77,7 +77,7 @@ func publishLayers(t *testing.T, r *Relay, layers ...string) (*Track, []*pipelin
 func TestKeyFramesAreCoalescedPerLayer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(Config{KeyframeInterval: time.Second})
-		defer r.Close()
+		defer func() { _ = r.Close() }()
 		track, caches := publishLayers(t, r, "lo", "hi")
 		rec := &recorder{}
 		SetUpstream(track, rec)
@@ -112,7 +112,7 @@ func TestKeyFramesAreCoalescedPerLayer(t *testing.T) {
 func TestOversizeGroupRequestsKeyFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(Config{KeyframeInterval: time.Second})
-		defer r.Close()
+		defer func() { _ = r.Close() }()
 		track, err := openSession(t, r).Publish(TrackInfo{Name: TrackName{Namespace: "ns", Name: "t"}})
 		if err != nil {
 			t.Fatal(err)
@@ -142,7 +142,7 @@ func TestOversizeGroupRequestsKeyFrame(t *testing.T) {
 
 func TestKeyFrameRequestFailureIsNotPending(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	rec := &recorder{err: mrtp.UnsupportedControl(mrtp.KeyFrameRequest{})}
 	SetUpstream(track, rec)
@@ -159,7 +159,7 @@ func TestKeyFrameRequestFailureIsNotPending(t *testing.T) {
 
 func TestRateRequestsAreNotForwarded(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	rec := &recorder{}
 	SetUpstream(track, rec)
@@ -171,7 +171,7 @@ func TestRateRequestsAreNotForwarded(t *testing.T) {
 
 func TestControlFallsBackToLinkedUpstreams(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	rec := &recorder{}
 	c.LinkControl(rec)
@@ -192,7 +192,7 @@ func TestControlFallsBackToLinkedUpstreams(t *testing.T) {
 
 func TestBranchControlReachesTrack(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var cur *pipeline.CacheCursor[unit]
 	AddConverter(r, Converter[unit, other]{
 		Build: func(_ int, c *pipeline.CacheCursor[unit]) (*pipeline.Graph, *pipeline.Cache[other], error) {
@@ -224,7 +224,7 @@ func TestBranchControlReachesTrack(t *testing.T) {
 
 func TestDemandAggregation(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, _ := publishLayers(t, r, "lo", "hi")
 	rec := &recorder{}
 	SetUpstream(track, rec)
@@ -279,7 +279,7 @@ func TestDemandAggregation(t *testing.T) {
 
 func TestDemandDropsEndedSubscription(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, _ := publishUnits(t, r)
 	rec := &recorder{}
 	SetUpstream(track, rec)
@@ -301,7 +301,7 @@ func TestDemandDropsEndedSubscription(t *testing.T) {
 
 func TestDemandReachesLinkedUpstream(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	track, c := publishUnits(t, r)
 	rec := &recorder{}
 	c.LinkControl(rec)

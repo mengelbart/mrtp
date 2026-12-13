@@ -152,7 +152,7 @@ func (s *Server) checkOrigin(_ *websocket.Config, r *http.Request) error {
 
 func (s *Server) serveWS(conn *websocket.Conn) {
 	p := &peer{conn: conn}
-	defer p.close()
+	defer func() { _ = p.close() }()
 	var c *client
 	for {
 		var m Message

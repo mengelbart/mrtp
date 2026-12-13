@@ -77,7 +77,7 @@ func otherCollector() *collector[other] {
 
 func TestChainDerivesOverTwoHops(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, c := publishUnits(t, r)
@@ -101,7 +101,7 @@ func TestChainDerivesOverTwoHops(t *testing.T) {
 
 func TestChainPrefersShortestPath(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC, bD atomic.Int32
 	addChain(r, &bB, &bC)
 	addConv(r, &bD, thirdPolicy{}, thirdPool, func(u *unit) int { return u.v }, func(t *third, v int) { t.v = v }, 7, "third")
@@ -123,7 +123,7 @@ func TestChainSharesIntermediate(t *testing.T) {
 	for _, order := range []string{"direct first", "branch first"} {
 		t.Run(order, func(t *testing.T) {
 			r := New(Config{})
-			defer r.Close()
+			defer func() { _ = r.Close() }()
 			var bB, bC atomic.Int32
 			addChain(r, &bB, &bC)
 			track, c := publishUnits(t, r)
@@ -167,7 +167,7 @@ func TestChainSharesIntermediate(t *testing.T) {
 
 func TestChainIntermediateOutlivesDirectSubscriber(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, c := publishUnits(t, r)
@@ -199,7 +199,7 @@ func TestChainIntermediateOutlivesDirectSubscriber(t *testing.T) {
 
 func TestChainSurvivesFormatChange(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, c := publishUnits(t, r)
@@ -249,7 +249,7 @@ func TestChainSurvivesFormatChange(t *testing.T) {
 
 func TestChainFormatChangeWithOnlyDownstreamSubscriber(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, c := publishUnits(t, r)
@@ -275,7 +275,7 @@ func TestChainFormatChangeWithOnlyDownstreamSubscriber(t *testing.T) {
 
 func TestChainEndsWithTrack(t *testing.T) {
 	r := New(Config{})
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var bB, bC atomic.Int32
 	addChain(r, &bB, &bC)
 	track, c := publishUnits(t, r)

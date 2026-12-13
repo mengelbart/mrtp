@@ -150,7 +150,7 @@ func (p *Publisher) serve(w *moqtransport.SubscribeResponseWriter, t *TrackSink)
 	if err := g.Attach(t.cache.Cursor(), e); err != nil {
 		return err
 	}
-	defer g.Close()
+	defer func() { _ = g.Close() }()
 	return g.Run(p.ctx)
 }
 

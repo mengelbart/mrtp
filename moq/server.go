@@ -417,7 +417,7 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 	err = ingest(ctx, rt, t.cache, pub.rs.Touch, t.setCodec)
 	cancel()
 	track.Unpublish()
-	t.cache.Close()
+	_ = t.cache.Close()
 	_ = rt.Close()
 	s.mu.Lock()
 	if s.tracks[tn] == t {
