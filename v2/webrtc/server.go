@@ -293,6 +293,12 @@ func (c *client) handle(m Message) error {
 	switch m.Type {
 	case TypePublishOffer:
 		return c.publish(m.SDP)
+	case TypeUnpublish:
+		c.srv.mu.Lock()
+		pub := c.pub
+		c.srv.mu.Unlock()
+		c.unpublish(pub, "unpublish message")
+		return nil
 	case TypeSubscribeAnswer:
 		return c.sub.handleAnswer(m.SDP)
 	case TypeCandidate:
@@ -324,15 +330,8 @@ func (c *client) publish(raw string) error {
 	s := c.srv
 	s.mu.Lock()
 	old := c.pub
-	c.pub = nil
-	subs := s.unsubscribeLocked(c.room, old)
 	s.mu.Unlock()
-	if old != nil {
-		old.close()
-		for _, sub := range subs {
-			sub.negotiate()
-		}
-	}
+	c.unpublish(old, "replaced")
 
 	pub, err := newPublisher(c, o)
 	if err != nil {
@@ -357,8 +356,13 @@ func (c *client) publish(raw string) error {
 		pub.close()
 		return relay.ErrSessionClosed
 	}
+	if pub.conn.isClosed() {
+		s.mu.Unlock()
+		pub.close()
+		return errors.New("publisher connection closed")
+	}
 	c.pub = pub
-	subs = subs[:0]
+	var subs []*subscriber
 	for _, other := range r.clients {
 		if other != c {
 			other.sub.add(pub.upstreams())
@@ -370,6 +374,29 @@ func (c *client) publish(raw string) error {
 		sub.negotiate()
 	}
 	return nil
+}
+
+// unpublish ends pub if it is the client's current publication, and removes
+// its tracks from the other clients of the room.
+func (c *client) unpublish(pub *publisher, cause string) {
+	if pub == nil {
+		return
+	}
+	s := c.srv
+	s.mu.Lock()
+	if c.pub != pub {
+		s.mu.Unlock()
+		return
+	}
+	c.pub = nil
+	subs := s.unsubscribeLocked(c.room, pub)
+	s.mu.Unlock()
+
+	pub.close()
+	for _, sub := range subs {
+		sub.negotiate()
+	}
+	c.log.Info("unpublished", "cause", cause)
 }
 
 // connection is one transport and its connection state.
@@ -386,6 +413,15 @@ type connection struct {
 func (c *connection) isReady() bool {
 	select {
 	case <-c.ready:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *connection) isClosed() bool {
+	select {
+	case <-c.closed:
 		return true
 	default:
 		return false

@@ -7,13 +7,14 @@ import (
 )
 
 // Message types of the signaling protocol. A client sends join first, then a
-// publish-offer for each publication and a subscribe-answer for each
-// subscribe-offer of the server.
+// publish-offer for each publication, unpublish to end it, and a
+// subscribe-answer for each subscribe-offer of the server.
 const (
 	TypeJoin            = "join"
 	TypeJoined          = "joined"
 	TypePublishOffer    = "publish-offer"
 	TypePublishAnswer   = "publish-answer"
+	TypeUnpublish       = "unpublish"
 	TypeSubscribeOffer  = "subscribe-offer"
 	TypeSubscribeAnswer = "subscribe-answer"
 	TypeCandidate       = "candidate"

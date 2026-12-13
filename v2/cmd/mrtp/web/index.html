@@ -169,7 +169,7 @@ async function publish() {
 }
 
 function stopPublishing() {
-  if (pubPC) { pubPC.close(); pubPC = null; }
+  if (pubPC) { send({ type: "unpublish" }); pubPC.close(); pubPC = null; }
   if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
   removeTile("local");
   $("unpublish").disabled = true;

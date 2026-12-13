@@ -443,6 +443,51 @@ func TestForwardVideo(t *testing.T) {
 	}
 }
 
+func TestUnpublish(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(c *testClient)
+	}{
+		{"message", func(c *testClient) { c.send(mwebrtc.Message{Type: mwebrtc.TypeUnpublish}) }},
+		{"transport", func(c *testClient) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			_ = c.pub.Close()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRelay(t, false)
+			alice := newTestClient(t, r, "room", "alice")
+			bob := newTestClient(t, r, "room", "bob")
+			done := make(chan struct{})
+			defer close(done)
+			alice.publishVP8("cam", nil, done)
+			awaitTrack(t, bob)
+
+			// alice stops publishing but stays in the room.
+			name := relay.TrackName{Namespace: "room/alice", Name: "cam"}
+			before := bob.offers.Load()
+			tc.stop(alice)
+			waitFor(t, "unpublish", 5*time.Second, func() bool { return r.relay.Track(name) == nil })
+			waitFor(t, "renegotiation", 5*time.Second, func() bool { return bob.offers.Load() > before })
+
+			// alice publishes again in the same session.
+			alice.publishVP8("cam2", nil, done)
+			tr := awaitTrack(t, bob)
+			if tr.ID() != "cam2" {
+				t.Errorf("bob got track %s", tr.ID())
+			}
+			select {
+			case e := <-bob.errs:
+				t.Fatalf("bob: %s", e)
+			case e := <-alice.errs:
+				t.Fatalf("alice: %s", e)
+			default:
+			}
+		})
+	}
+}
+
 func TestJoinErrors(t *testing.T) {
 	r := newTestRelay(t, true)
 	newTestClient(t, r, "room", "alice")

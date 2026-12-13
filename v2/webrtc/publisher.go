@@ -324,13 +324,14 @@ func (t *track) Control(e mrtp.ControlEvent) error {
 }
 
 // run sends due transport-cc reports, NACKs and keyframe requests until the
-// transport closes.
+// transport closes, then ends the publication.
 func (p *publisher) run() {
 	tick := time.NewTicker(publisherTick)
 	defer tick.Stop()
 	for {
 		select {
 		case <-p.conn.closed:
+			p.client.unpublish(p, "publisher transport closed")
 			return
 		case <-tick.C:
 		}
