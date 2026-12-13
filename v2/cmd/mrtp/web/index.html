@@ -181,8 +181,7 @@ function preferCodec(tr, name) {
   const mime = `video/${name}`.toLowerCase();
   const chosen = codecs.filter((c) => c.mimeType.toLowerCase() === mime);
   if (chosen.length === 0) { log("codec not supported:", name); return; }
-  // Offer only the chosen codec, the relay picks by its own preference.
-  tr.setCodecPreferences([...chosen, ...codecs.filter((c) => c.mimeType.toLowerCase() === "video/rtx")]);
+  tr.setCodecPreferences([...chosen, ...codecs.filter((c) => c.mimeType.toLowerCase() !== mime)]);
 }
 
 function tile(id, title) {

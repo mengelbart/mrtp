@@ -43,8 +43,7 @@ var dynamicPTs = func() []uint8 {
 	return pts
 }()
 
-// forwardable lists the codecs the relay forwards, by lower-case name, in
-// order of preference for publish answers.
+// forwardable lists the codecs the relay forwards, by lower-case name.
 var forwardable = map[jsep.Kind][]string{
 	jsep.KindAudio: {"opus"},
 	jsep.KindVideo: {"vp8", "h264", "vp9", "av1"},
@@ -140,12 +139,12 @@ func parsePublishOffer(raw string) (*publishOffer, error) {
 	return o, nil
 }
 
+// pickCodec returns the first codec of the section the relay forwards, so the
+// publisher's preference wins.
 func pickCodec(s *jsep.Section) *jsep.Codec {
-	for _, name := range forwardable[s.Kind] {
-		for i := range s.Codecs {
-			if strings.EqualFold(s.Codecs[i].Name, name) {
-				return &s.Codecs[i]
-			}
+	for i := range s.Codecs {
+		if slices.Contains(forwardable[s.Kind], strings.ToLower(s.Codecs[i].Name)) {
+			return &s.Codecs[i]
 		}
 	}
 	return nil
