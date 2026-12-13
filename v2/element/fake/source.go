@@ -92,17 +92,39 @@ func (s *Source) Connect(down mrtp.Sink[mrtp.EncodedFrame]) error {
 
 // Control implements mrtp.Controllable. It handles TargetBitrate, clamped to
 // the model's rate range, and KeyFrameRequest, which the Perfect model
-// ignores.
+// ignores. For LayerDemand the source is a single layer source, so the highest
+// MaxBps of the wanted layers is its target. It keeps its rate if nothing is
+// wanted or a wanted layer has no limit.
 func (s *Source) Control(e mrtp.ControlEvent) error {
 	switch e := e.(type) {
 	case mrtp.TargetBitrate:
 		s.driver.SetTargetBitrate(e.Bps)
 	case mrtp.KeyFrameRequest:
 		s.driver.RequestKeyFrame()
+	case mrtp.LayerDemand:
+		if bps, ok := demandedRate(e); ok {
+			s.driver.SetTargetBitrate(bps)
+		}
 	default:
 		return mrtp.UnsupportedControl(e)
 	}
 	return nil
+}
+
+// demandedRate is the highest rate of the wanted layers, false if none is
+// wanted or one has no limit.
+func demandedRate(d mrtp.LayerDemand) (int, bool) {
+	var bps int
+	for _, l := range d.Layers {
+		switch {
+		case !l.Wanted:
+		case l.MaxBps <= 0:
+			return 0, false
+		default:
+			bps = max(bps, l.MaxBps)
+		}
+	}
+	return bps, bps > 0
 }
 
 // Run implements mrtp.Driver. It ends the stream once Duration has passed.

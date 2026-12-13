@@ -96,6 +96,7 @@ func (s *Session) Publish(info TrackInfo) (*Track, error) {
 	}
 	t.info.Layers = slices.Clone(info.Layers)
 	t.caches.init(len(info.Layers))
+	t.ctl.init(len(t.caches.layers))
 	r.tracks[info.Name] = t
 	s.tracks[info.Name] = t
 	return t, nil

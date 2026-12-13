@@ -115,6 +115,41 @@ func TestSourceTargetBitrate(t *testing.T) {
 	})
 }
 
+func TestSourceLayerDemand(t *testing.T) {
+	cases := []struct {
+		name   string
+		demand mrtp.LayerDemand
+		want   int
+	}{
+		{"max of wanted", mrtp.LayerDemand{Layers: []mrtp.LayerWant{{Wanted: true, MaxBps: 128_000}, {Wanted: true, MaxBps: 96_000}, {MaxBps: 500_000}}}, 2000},
+		{"no limit", mrtp.LayerDemand{Layers: []mrtp.LayerWant{{Wanted: true, MaxBps: 128_000}, {Wanted: true}}}, 1000},
+		{"nothing wanted", mrtp.LayerDemand{Layers: []mrtp.LayerWant{{MaxBps: 128_000}}}, 1000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				src, c := newSource(t, Perfect, time.Second,
+					syncodec.WithFramesPerSecond(8),
+					syncodec.WithRateRange(1, 1_000_000),
+					syncodec.WithInitialTargetBitrate(64_000),
+				)
+				go func() {
+					time.Sleep(time.Second / 2)
+					if err := src.Control(tc.demand); err != nil {
+						t.Error(err)
+					}
+				}()
+				if err := src.Run(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if last := len(c.frames[len(c.frames)-1].Data); last != tc.want {
+					t.Errorf("last frame has %v bytes, want %v", last, tc.want)
+				}
+			})
+		})
+	}
+}
+
 func TestSourceUnsupportedControl(t *testing.T) {
 	src, _ := newSource(t, Perfect, 0)
 	if err := src.Control(nil); !errors.Is(err, mrtp.ErrUnsupportedControl) {

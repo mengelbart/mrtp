@@ -35,8 +35,8 @@ type CacheConfig struct {
 	// MaxGroups is how many of the newest groups are kept. Default 2.
 	MaxGroups int
 	// MaxBytes caps the size of the kept groups. Older groups are evicted
-	// first. A group that alone exceeds it is dropped, and packets of it
-	// that arrive later are ignored. Default 32 MiB.
+	// first. A group that alone exceeds it loses its oldest packets: readers
+	// in it continue, new readers wait for the next group. Default 32 MiB.
 	MaxBytes int
 }
 
@@ -75,13 +75,17 @@ type CacheEntry struct {
 type cacheItem[T any] struct {
 	pkt     mrtp.Packet[T]
 	arrival time.Time
+	size    int
 }
 
 type cacheGroup[T any] struct {
 	id     uint64
 	format mrtp.Format
-	items  []cacheItem[T]
-	bytes  int
+	// base is the object id of items[0], above 0 once the group lost its
+	// start to MaxBytes and new readers can no longer start at it.
+	base  int
+	items []cacheItem[T]
+	bytes int
 }
 
 // Cache holds the newest groups of one stream. It is the sink that ends a
@@ -100,17 +104,16 @@ type Cache[T any] struct {
 	// top is the newest group id seen, kept or not.
 	top    uint64
 	hasTop bool
-	// dropped is the newest group dropped for exceeding MaxBytes.
-	dropped    uint64
-	hasDropped bool
-	format     mrtp.Format
+	format mrtp.Format
 	// newGroup makes the next Write start a group, after a format change.
 	newGroup bool
 	closed   bool
 	// changed is closed and replaced on every change.
-	changed chan struct{}
-	ups     []mrtp.Controllable
-	handler mrtp.Controllable
+	changed    chan struct{}
+	ups        []mrtp.Controllable
+	handler    mrtp.Controllable
+	onGroup    func(group uint64)
+	onOversize func(group uint64)
 }
 
 // NewCache returns an empty cache reading its packets with p.
@@ -137,6 +140,30 @@ func (c *Cache[T]) HandleControl(h mrtp.Controllable) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.handler = h
+}
+
+// Upstreams returns the upstreams linked with LinkControl.
+func (c *Cache[T]) Upstreams() []mrtp.Controllable {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]mrtp.Controllable(nil), c.ups...)
+}
+
+// OnGroup makes f run, without the cache's lock held, whenever Write or Append
+// starts a group newer than all before it.
+func (c *Cache[T]) OnGroup(f func(group uint64)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onGroup = f
+}
+
+// OnOversize makes f run, without the cache's lock held, for every packet of
+// the newest group once that group holds more than half of MaxBytes. A source
+// asked for a new group early keeps new readers from waiting for one.
+func (c *Cache[T]) OnOversize(f func(group uint64)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onOversize = f
 }
 
 func (c *Cache[T]) control(e mrtp.ControlEvent) error {
@@ -167,8 +194,8 @@ func (c *Cache[T]) Negotiate(f mrtp.Format) error {
 // the newest group.
 func (c *Cache[T]) Write(p mrtp.Packet[T]) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		p.Release()
 		return nil
 	}
@@ -182,46 +209,63 @@ func (c *Cache[T]) Write(p mrtp.Packet[T]) error {
 			id = 0
 		}
 	}
-	c.storeLocked(id, p)
+	started, oversize := c.storeLocked(id, p)
+	c.notifyStored(id, started, oversize)
 	return nil
 }
 
 // Append adds p to group, which is created if it is newer than the oldest kept
-// group. Packets of groups older than the kept ones, or of a dropped group, are
-// released. Object ids count in arrival order.
+// group. Packets of groups older than the kept ones are released. Object ids
+// count in arrival order.
 func (c *Cache[T]) Append(group uint64, p mrtp.Packet[T]) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		p.Release()
 		return
 	}
-	c.storeLocked(group, p)
+	started, oversize := c.storeLocked(group, p)
+	c.notifyStored(group, started, oversize)
 }
 
-func (c *Cache[T]) storeLocked(id uint64, p mrtp.Packet[T]) {
-	if c.hasDropped && id == c.dropped {
-		p.Release()
-		return
+// notifyStored unlocks the cache and runs the callbacks for a packet stored in
+// group.
+func (c *Cache[T]) notifyStored(group uint64, started, oversize bool) {
+	onGroup, onOversize := c.onGroup, c.onOversize
+	c.mu.Unlock()
+	if started && onGroup != nil {
+		onGroup(group)
 	}
+	if oversize && onOversize != nil {
+		onOversize(group)
+	}
+}
+
+// storeLocked adds p to group id and reports whether that started a group
+// newer than all before it, and whether id is the newest group and holds more
+// than half of MaxBytes.
+func (c *Cache[T]) storeLocked(id uint64, p mrtp.Packet[T]) (started, oversize bool) {
 	g := c.groupLocked(id)
 	if g == nil {
 		p.Release()
-		return
+		return false, false
 	}
 	if !c.hasTop || id > c.top {
 		c.top, c.hasTop = id, true
+		started = len(g.items) == 0 && g.base == 0
 	}
 	v := p.Value()
 	if c.stamper != nil {
-		c.stamper.Stamp(v, id, uint64(len(g.items)))
+		c.stamper.Stamp(v, id, uint64(g.base+len(g.items)))
 	}
 	size := c.policy.Size(v)
-	g.items = append(g.items, cacheItem[T]{pkt: p, arrival: time.Now()})
+	g.items = append(g.items, cacheItem[T]{pkt: p, arrival: time.Now(), size: size})
 	g.bytes += size
 	c.bytes += size
+	oversize = id == c.top && g.bytes > c.cfg.MaxBytes/2
 	c.evictLocked()
 	c.notifyLocked()
+	return started, oversize
 }
 
 // groupLocked returns the kept group with id, creating it if it is newer than
@@ -244,11 +288,20 @@ func (c *Cache[T]) groupLocked(id uint64) *cacheGroup[T] {
 	return g
 }
 
+// evictLocked removes the oldest groups beyond the bounds, and trims the oldest
+// packets of a single group that exceeds MaxBytes.
 func (c *Cache[T]) evictLocked() {
 	for len(c.groups) > c.cfg.MaxGroups || (c.bytes > c.cfg.MaxBytes && len(c.groups) > 0) {
 		g := c.groups[0]
 		if len(c.groups) == 1 {
-			c.dropped, c.hasDropped = g.id, true
+			it := g.items[0]
+			g.items[0] = cacheItem[T]{}
+			g.items = g.items[1:]
+			g.base++
+			g.bytes -= it.size
+			c.bytes -= it.size
+			it.pkt.Release()
+			continue
 		}
 		c.bytes -= g.bytes
 		c.groups = c.groups[1:]
@@ -303,29 +356,20 @@ func (c *Cache[T]) Latest() (uint64, bool) {
 }
 
 // Cursor returns a cursor at the start of the newest group, or one waiting for
-// the first group of an empty cache.
+// the next group if the newest lost its start or the cache is empty.
 func (c *Cache[T]) Cursor() *CacheCursor[T] {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if n := len(c.groups); n > 0 {
-		return &CacheCursor[T]{cache: c, group: c.groups[n-1].id}
-	}
-	cur := &CacheCursor[T]{cache: c}
-	if c.hasTop {
-		cur.group = c.top + 1
-	}
-	return cur
+	return c.CursorFresh(-1)
 }
 
 // CursorFresh returns a cursor at the start of the newest group if its first
 // packet arrived at most maxAge ago, and otherwise one waiting for the group
-// after it.
+// after it. A negative maxAge accepts a group of any age.
 func (c *Cache[T]) CursorFresh(maxAge time.Duration) *CacheCursor[T] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if n := len(c.groups); n > 0 {
 		g := c.groups[n-1]
-		if len(g.items) > 0 && time.Since(g.items[0].arrival) <= maxAge {
+		if g.base == 0 && (maxAge < 0 || len(g.items) > 0 && time.Since(g.items[0].arrival) <= maxAge) {
 			return &CacheCursor[T]{cache: c, group: g.id}
 		}
 	}
@@ -337,7 +381,7 @@ func (c *Cache[T]) CursorFresh(maxAge time.Duration) *CacheCursor[T] {
 }
 
 // CursorAt returns a cursor at the start of group, or of the oldest kept group
-// after it.
+// after it whose start is kept.
 func (c *Cache[T]) CursorAt(group uint64) *CacheCursor[T] {
 	return &CacheCursor[T]{cache: c, group: group}
 }
@@ -436,6 +480,15 @@ func (cur *CacheCursor[T]) nextLocked() (mrtp.Packet[T], CacheEntry, bool, error
 		if g.id > cur.group {
 			cur.group, cur.index = g.id, 0
 		}
+		if cur.index < g.base {
+			// A cursor that read nothing of the group cannot start without
+			// its start, one that did skips the trimmed packets.
+			if cur.index == 0 {
+				cur.group = g.id + 1
+				continue
+			}
+			cur.index = g.base
+		}
 		if cur.index == 0 {
 			if !cur.fixed {
 				cur.format, cur.fixed = g.format, true
@@ -443,8 +496,8 @@ func (cur *CacheCursor[T]) nextLocked() (mrtp.Packet[T], CacheEntry, bool, error
 				return nil, CacheEntry{}, false, &FormatChangeError{Group: g.id, Format: g.format}
 			}
 		}
-		if cur.index < len(g.items) {
-			it := g.items[cur.index]
+		if k := cur.index - g.base; k < len(g.items) {
+			it := g.items[k]
 			e := CacheEntry{Group: g.id, Object: uint64(cur.index), Arrival: it.arrival}
 			cur.index++
 			return it.pkt.Clone(), e, true, nil

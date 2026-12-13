@@ -34,8 +34,25 @@ type KeyFrameRequest struct {
 	Layer int
 }
 
+// LayerWant is what the subscribers of one layer ask for.
+type LayerWant struct {
+	// Wanted is set if the layer has subscribers.
+	Wanted bool
+	// MaxBps is the highest rate in bit/s a subscriber of the layer can use,
+	// 0 if one has no limit.
+	MaxBps int
+}
+
+// LayerDemand tells a source which layers its subscribers want and at which
+// rates. It replaces the individual rate requests of the subscribers.
+type LayerDemand struct {
+	// Layers is indexed like the track's layers, from the lowest quality up.
+	Layers []LayerWant
+}
+
 func (TargetBitrate) controlEvent()   {}
 func (KeyFrameRequest) controlEvent() {}
+func (LayerDemand) controlEvent()     {}
 
 // UnsupportedControl returns an error wrapping ErrUnsupportedControl for e.
 func UnsupportedControl(e ControlEvent) error {

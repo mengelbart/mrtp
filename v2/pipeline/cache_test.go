@@ -174,23 +174,52 @@ func TestCacheMaxBytes(t *testing.T) {
 	}
 	cur := e.cache.CursorAt(0)
 	wantEntry(t, cur, 1, 0)
+	slow := e.cache.CursorAt(1)
+	wantEntry(t, slow, 1, 0)
+	unread := e.cache.CursorAt(1)
 
-	// A group larger than the cap is dropped, and so are its later packets.
+	// A group larger than the cap loses its oldest packets and keeps the
+	// new ones.
 	e.append(1, 6)
-	if _, ok := e.cache.Latest(); ok {
-		t.Fatal("oversized group kept")
+	e.append(1, 3)
+	if latest, _ := e.cache.Latest(); latest != 1 {
+		t.Fatalf("latest group %v, want the trimmed group 1", latest)
 	}
-	e.append(1, 1)
-	if _, ok := e.cache.Latest(); ok {
-		t.Fatal("packet of dropped group kept")
-	}
-	e.append(2, 1)
+	wantEntry(t, cur, 1, 1)
+	wantEntry(t, cur, 1, 2)
+	e.append(1, 4)
+	// A reader behind the trimmed start skips to the oldest kept packet.
+	wantEntry(t, slow, 1, 2)
+	wantEntry(t, slow, 1, 3)
+	wantEntry(t, cur, 1, 3)
+
+	// New readers and readers that read nothing of the group wait for the
+	// next one.
 	if g := e.cache.Cursor().Group(); g != 2 {
 		t.Fatalf("start group %v, want 2", g)
 	}
-	if n := e.pool.Outstanding(); n != 1 {
-		t.Fatalf("%v packets outstanding, want 1", n)
+	if p, _, _, err := unread.Poll(); p != nil || err != nil {
+		t.Fatalf("Poll at the trimmed group = %v, %v, want nothing", p, err)
 	}
+	e.append(2, 1)
+	wantEntry(t, unread, 2, 0)
+	if n := e.pool.Outstanding(); n != 3 {
+		t.Fatalf("%v packets outstanding, want 3", n)
+	}
+}
+
+func TestCacheWritesAfterTrimmedGroup(t *testing.T) {
+	e := newCacheEnv(t, CacheConfig{MaxBytes: 4}, itemPolicy{})
+	e.write(2, true)
+	for range 4 {
+		e.write(2, false)
+	}
+	cur := e.cache.CursorAt(0)
+	if p, _, _, err := cur.Poll(); p != nil || err != nil {
+		t.Fatalf("Poll at the trimmed group = %v, %v, want nothing", p, err)
+	}
+	e.write(2, true)
+	wantEntry(t, cur, 1, 0)
 }
 
 func TestCacheSkip(t *testing.T) {
@@ -375,3 +404,72 @@ func TestCachePullReturnsContextCause(t *testing.T) {
 		t.Fatalf("Pull: %v, want %v", err, cause)
 	}
 }
+
+func TestCacheOnGroup(t *testing.T) {
+	e := newCacheEnv(t, CacheConfig{}, itemPolicy{})
+	var got []uint64
+	e.cache.OnGroup(func(g uint64) {
+		// The cache's lock is not held.
+		e.cache.Latest()
+		got = append(got, g)
+	})
+	e.write(1, true)
+	e.write(1, false)
+	e.write(1, true)
+	e.append(2, 1)
+	e.append(2, 1)
+	e.append(1, 1)
+	e.append(4, 1)
+	want := []uint64{0, 1, 2, 4}
+	if len(got) != len(want) {
+		t.Fatalf("OnGroup groups = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("OnGroup groups = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestCacheOnOversize(t *testing.T) {
+	e := newCacheEnv(t, CacheConfig{MaxGroups: 4, MaxBytes: 10}, itemPolicy{})
+	var got []uint64
+	e.cache.OnOversize(func(g uint64) {
+		// The cache's lock is not held.
+		e.cache.Latest()
+		got = append(got, g)
+	})
+	e.write(6, true)
+	e.write(1, true)
+	e.write(4, false)
+	e.write(6, false)
+	e.write(1, false)
+	e.write(1, true)
+	// Group 0 is reported while it is the newest, group 1 once it holds more
+	// than 5 bytes, also after it was trimmed.
+	want := []uint64{0, 1, 1}
+	if len(got) != len(want) {
+		t.Fatalf("OnOversize groups = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("OnOversize groups = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestCacheUpstreams(t *testing.T) {
+	e := newCacheEnv(t, CacheConfig{}, itemPolicy{})
+	if len(e.cache.Upstreams()) != 0 {
+		t.Fatal("new cache has upstreams")
+	}
+	var up mrtp.Controllable = &fakeControl{}
+	e.cache.LinkControl(up)
+	if ups := e.cache.Upstreams(); len(ups) != 1 || ups[0] != up {
+		t.Fatalf("Upstreams = %v", ups)
+	}
+}
+
+type fakeControl struct{}
+
+func (*fakeControl) Control(e mrtp.ControlEvent) error { return mrtp.UnsupportedControl(e) }

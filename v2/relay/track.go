@@ -32,6 +32,7 @@ type Track struct {
 	done chan struct{}
 
 	caches trackCaches
+	ctl    trackControl
 
 	// guarded by publisher.relay.mu
 	unpublished bool

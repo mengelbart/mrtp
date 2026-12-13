@@ -163,6 +163,7 @@ func newPublisher(c *client, o *publishOffer) (_ *publisher, err error) {
 		if err = t.setCaches(c.srv.cfg.Cache); err != nil {
 			return nil, err
 		}
+		relay.SetUpstream(t.rt, t)
 	}
 	if p.conn, err = c.srv.newConnection(c.log.With("transport", "publish")); err != nil {
 		return nil, err
@@ -211,7 +212,6 @@ func (t *track) setCaches(cfg pipeline.CacheConfig) error {
 		pol := newRTPPolicy(t.kind, t.codecs[0].kf)
 		c := pipeline.NewCache(cfg, pol)
 		_ = c.Negotiate(t.codecs[0].format)
-		c.HandleControl(layerControl{t: t, layer: i})
 		if err := relay.SetCache(t.rt, i, c); err != nil {
 			return err
 		}
@@ -220,21 +220,6 @@ func (t *track) setCaches(cfg pipeline.CacheConfig) error {
 		t.current[i] = &t.codecs[0]
 	}
 	return nil
-}
-
-// layerControl handles the control events of the subscribers of one layer.
-type layerControl struct {
-	t     *track
-	layer int
-}
-
-// Control implements mrtp.Controllable. A KeyFrameRequest asks the publisher
-// for a keyframe of the layer.
-func (c layerControl) Control(e mrtp.ControlEvent) error {
-	if _, ok := e.(mrtp.KeyFrameRequest); !ok {
-		return mrtp.UnsupportedControl(e)
-	}
-	return c.t.Control(mrtp.KeyFrameRequest{Layer: c.layer})
 }
 
 func (p *publisher) onRTP(in transport.Packet) {

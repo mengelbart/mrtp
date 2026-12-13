@@ -123,6 +123,10 @@ func SetCache[T any](t *Track, layer int, c *pipeline.Cache[T]) error {
 		return ErrCacheExists
 	}
 	tc.layers[layer][u] = &layerCache{cache: c}
+	t.attach(layer, c.Upstreams)
+	c.HandleControl(trackHandler{t: t, layer: layer})
+	c.OnGroup(func(uint64) { t.keyFrameArrived(layer) })
+	c.OnOversize(func(uint64) { _ = t.keyFrame(layer) })
 	return nil
 }
 
@@ -175,6 +179,7 @@ func Subscribe[T any](t *Track, layer int, build Build[T]) (*Subscription, error
 	r.startRunner()
 	u := unitOf[T]()
 	tc := &t.caches
+	defer t.sendDemand()
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if tc.closed {
@@ -220,6 +225,9 @@ func (s *Subscription) acquireLocked(r *Relay, layer int) (*layerCache, error) {
 // openLocked registers s and starts its graph at layer.
 func (s *Subscription) openLocked(layer int) (*Subscription, error) {
 	s.track.caches.subs[s] = struct{}{}
+	s.track.ctl.mu.Lock()
+	s.track.ctl.demand[s] = demand{layer: max(layer, 0)}
+	s.track.ctl.mu.Unlock()
 	if err := s.runLocked(layer, 0, false); err != nil {
 		s.endLocked(err)
 		return nil, err
@@ -269,6 +277,7 @@ func (t *Track) runBranchLocked(r *Relay, layer int, u reflect.Type, lc *layerCa
 // error. Otherwise they complete.
 func (t *Track) branchEnded(layer int, u reflect.Type, lc *layerCache, err error) {
 	tc := &t.caches
+	defer t.sendDemand()
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	lc.ended = true
@@ -325,6 +334,7 @@ func (s *Subscription) runLocked(layer int, group uint64, at bool) error {
 
 func (s *Subscription) ended(g *pipeline.Graph, err error) {
 	tc := &s.track.caches
+	defer s.track.sendDemand()
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if s.closed || s.graph != g {
@@ -402,6 +412,9 @@ func (s *Subscription) endLocked(err error) {
 	s.closed, s.err = true, err
 	tc := &s.track.caches
 	delete(tc.subs, s)
+	s.track.ctl.mu.Lock()
+	delete(s.track.ctl.demand, s)
+	s.track.ctl.mu.Unlock()
 	for _, h := range s.held {
 		lc := h.lc.latest()
 		if lc.branch == nil || lc.ended {
@@ -442,6 +455,7 @@ func (s *Subscription) Close() {
 	s.graph = nil
 	s.endLocked(nil)
 	tc.mu.Unlock()
+	s.track.sendDemand()
 	if g != nil {
 		_ = s.track.publisher.relay.runner.Remove(g)
 	}

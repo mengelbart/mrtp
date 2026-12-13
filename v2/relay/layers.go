@@ -297,6 +297,7 @@ func SubscribeLayers[T any](t *Track, cfg LayerConfig, build func(cur *LayerCurs
 	r.startRunner()
 	u := unitOf[T]()
 	tc := &t.caches
+	defer t.sendDemand()
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if tc.closed {

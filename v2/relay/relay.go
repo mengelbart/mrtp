@@ -34,6 +34,10 @@ type Config struct {
 	// IdleTimeout ends a session that is not touched for this long. Zero
 	// disables it.
 	IdleTimeout time.Duration
+	// KeyframeInterval is how long a keyframe request of a layer stays
+	// pending without a keyframe arriving, before another one is forwarded.
+	// Default 500ms.
+	KeyframeInterval time.Duration
 }
 
 // Relay is the registry of sessions and the tracks they publish.
