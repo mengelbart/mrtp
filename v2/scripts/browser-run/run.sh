@@ -4,6 +4,9 @@
 #
 #   run.sh alice bob:sub
 #   run.sh --duration 30 alice:pub:codec=VP9 bob carol:sub --leave 1
+#   run.sh alice:pub:codec=H264 pion:pion
+#
+# pion participants write the video they receive to $OUT.
 #
 # Environment:
 #   CHROME        Chrome binary (google-chrome)
@@ -35,6 +38,7 @@ cleanup() {
 trap cleanup EXIT
 
 (cd "$v2" && go build -o "$OUT/mrtp" ./cmd/mrtp)
+(cd "$v2/webrtc/pioncheck" && go build -o "$OUT/pionpeer" ./cmd/pionpeer)
 
 # shellcheck disable=SC2086
 "$OUT/mrtp" relay -addr "127.0.0.1:$MOQ_PORT" \
@@ -49,4 +53,5 @@ pids+=($!)
 	${CHROME_FLAGS:-} about:blank >"$OUT/chrome.log" 2>&1 &
 pids+=($!)
 
-node "$dir/drive.mjs" --cdp "http://127.0.0.1:$CDP_PORT" --page "http://localhost:$PAGE_PORT/" "$@"
+node "$dir/drive.mjs" --cdp "http://127.0.0.1:$CDP_PORT" --page "http://localhost:$PAGE_PORT/" \
+	--pion "$OUT/pionpeer" --out "$OUT" "$@"

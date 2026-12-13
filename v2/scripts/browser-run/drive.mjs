@@ -1,14 +1,17 @@
 // Drives the WebRTC test page in a running Chrome over the DevTools protocol.
-// Each participant is one tab in the same room. After the run, it checks that
-// every participant receives decoded video of every publisher and exits 1 if
-// not. See run.sh for usage.
+// Each participant is one tab in the same room, or a pionpeer process. After
+// the run, it checks that every participant receives decoded video of every
+// publisher and exits 1 if not. See run.sh for usage.
 
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
 const usage = `usage: drive.mjs [options] participant...
 
-participant: name[:pub|:sub][:query], pub is the default, query is extra
-test page URL parameters such as codec=VP9&simulcast=0.
+participant: name[:pub|:sub|:pion][:query], pub is the default, query is
+extra test page URL parameters such as codec=VP9&simulcast=0. pion is a
+pion/webrtc subscriber run by --pion.
 
 options:
   --cdp URL        Chrome DevTools HTTP endpoint (http://127.0.0.1:9333)
@@ -18,6 +21,8 @@ options:
   --leave I        participant I leaves after the run, then checks again
   --unpublish I    participant I stops publishing after the run, then checks again
   --after S        seconds to wait after --leave or --unpublish (5)
+  --pion CMD        pionpeer binary for pion participants
+  --out DIR        directory for the video pion participants receive (.)
   --json           print each participant's stats as JSON
 `;
 
@@ -31,6 +36,8 @@ const { values: opt, positionals } = parseArgs({
     leave: { type: "string" },
     unpublish: { type: "string" },
     after: { type: "string", default: "5" },
+    pion: { type: "string" },
+    out: { type: "string", default: "." },
     json: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -44,12 +51,60 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parseParticipant(arg) {
   const [name, role = "pub", query = ""] = arg.split(":");
-  if (!["pub", "sub"].includes(role)) throw new Error(`bad role in ${arg}`);
+  if (!["pub", "sub", "pion"].includes(role)) throw new Error(`bad role in ${arg}`);
+  if (role === "pion") return { name, pion: true, pub: false };
   const q = new URLSearchParams(query);
   q.set("room", opt.room);
   q.set("name", name);
   q.set(role === "pub" ? "publish" : "join", "");
   return { name, pub: role === "pub", codec: q.get("codec"), audio: q.get("audio") !== "0", url: `${opt.page}?${q}` };
+}
+
+// A participant handle has stats(), log(), act(button) and close().
+
+// tab opens the test page of p in a new tab and drives it over DevTools.
+async function tab(p) {
+  const t = await (await fetch(`${opt.cdp}/json/new?${encodeURIComponent(p.url)}`, { method: "PUT" })).json();
+  const c = await cdp(t.webSocketDebuggerUrl);
+  return {
+    stats: () => c.eval("window.mrtpStats"),
+    log: () => c.eval("window.mrtpLog"),
+    act: (button) => c.eval(`document.getElementById(${JSON.stringify(button)}).click()`),
+    async close() {
+      c.close();
+      await fetch(`${opt.cdp}/json/close/${t.id}`).catch(() => {});
+    },
+  };
+}
+
+// pion runs pionpeer for p and talks to it over stdin and stdout.
+async function pion(p) {
+  if (!opt.pion) throw new Error("pion participant without --pion");
+  const { relay } = await (await fetch(new URL("config.json", opt.page))).json();
+  const proc = spawn(opt.pion, ["-relay", relay, "-origin", new URL(opt.page).origin, "-room", opt.room,
+    "-name", p.name, "-out", opt.out], { stdio: ["pipe", "pipe", "pipe"] });
+  const lines = [];
+  createInterface({ input: proc.stderr }).on("line", (l) => lines.push(l));
+  const replies = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+  const exited = new Promise((r) => proc.on("exit", r));
+  const ask = async (cmd) => {
+    proc.stdin.write(cmd + "\n");
+    const { value, done } = await replies.next();
+    if (done) throw new Error(`pionpeer ${p.name} exited`);
+    return JSON.parse(value);
+  };
+  return {
+    stats: () => ask("stats"),
+    log: async () => lines,
+    async act(button) {
+      if (button !== "leave") throw new Error(`pion participant cannot ${button}`);
+      await ask("leave");
+    },
+    async close() {
+      proc.stdin.end();
+      await exited;
+    },
+  };
 }
 
 // cdp is a DevTools connection to one tab.
@@ -117,13 +172,14 @@ function check(ps, stats, absent = new Set()) {
   return fail;
 }
 
-async function report(ps, tabs, absent) {
-  const stats = await Promise.all(tabs.map((t) => t.eval("window.mrtpStats")));
+async function report(ps, peers, absent) {
+  const stats = await Promise.all(peers.map((t) => t.stats()));
   for (const [i, p] of ps.entries()) {
     const st = stats[i];
-    const out = st.out.map((r) => `${r.rid ?? r.kind} ${r.codec} ${r.width ? `${r.width}x${r.height}@${r.fps} ` : ""}${r.kbps}k`);
-    const inn = Object.entries(st.in).map(([from, ts]) =>
-      `${from}: ` + ts.map((r) => `${r.kind} ${r.codec} ${r.width ? `${r.width}x${r.height}@${r.fps} ` : ""}${r.kbps}k`).join(", "));
+    const line = (r) => `${r.rid ?? r.kind} ${r.codec} ${r.width ? `${r.width}x${r.height}@${r.fps} ` : ""}` +
+      `${r.framesDecoded !== undefined ? `${r.framesDecoded}f ` : ""}${r.kbps}k`;
+    const out = st.out.map(line);
+    const inn = Object.entries(st.in).map(([from, ts]) => `${from}: ` + ts.map(line).join(", "));
     console.log(`${p.name}: out [${out.join("; ")}] in [${inn.join("; ")}]`);
     if (opt.json) console.log(JSON.stringify(st));
   }
@@ -136,34 +192,28 @@ const ps = positionals.map(parseParticipant);
 await waitFor(`${opt.cdp}/json/version`);
 await waitFor(new URL("config.json", opt.page).href);
 
-const targets = [];
-const tabs = [];
+const peers = [];
 for (const p of ps) {
-  const t = await (await fetch(`${opt.cdp}/json/new?${encodeURIComponent(p.url)}`, { method: "PUT" })).json();
-  targets.push(t);
-  tabs.push(await cdp(t.webSocketDebuggerUrl));
+  peers.push(await (p.pion ? pion(p) : tab(p)));
   await sleep(1500);
 }
 await sleep(Number(opt.duration) * 1000);
 
-let ok = await report(ps, tabs, new Set());
+let ok = await report(ps, peers, new Set());
 const action = opt.leave !== undefined ? ["leave", opt.leave] : opt.unpublish !== undefined ? ["unpublish", opt.unpublish] : null;
 if (action) {
   const [button, idx] = action;
   const i = Number(idx);
   if (!ps[i]) throw new Error(`no participant ${idx}`);
   console.log(`--- ${ps[i].name}: ${button}`);
-  await tabs[i].eval(`document.getElementById(${JSON.stringify(button)}).click()`);
+  await peers[i].act(button);
   await sleep(Number(opt.after) * 1000);
-  ok = (await report(ps, tabs, new Set([i]))) && ok;
+  ok = (await report(ps, peers, new Set([i]))) && ok;
 }
 for (const [i, p] of ps.entries()) {
-  const lines = await tabs[i].eval("window.mrtpLog");
+  const lines = await peers[i].log();
   console.log(`--- ${p.name} log\n${lines.join("\n")}`);
 }
-for (const [i, t] of targets.entries()) {
-  tabs[i].close();
-  await fetch(`${opt.cdp}/json/close/${t.id}`).catch(() => {});
-}
+for (const t of peers) await t.close();
 console.log(ok ? "PASS" : "FAIL");
 process.exit(ok ? 0 : 1);
