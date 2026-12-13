@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mengelbart/moqtransport"
+	"github.com/mengelbart/mrtp/v2"
 	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/mengelbart/mrtp/v2/relay"
 	"github.com/quic-go/quic-go"
@@ -71,13 +72,27 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{
+	srv := &Server{
 		cfg:       cfg,
 		log:       log,
 		announced: map[string]*serverSession{},
 		prefixes:  map[*serverSession][][]string{},
 		tracks:    map[relay.TrackName]*serverTrack{},
-	}, nil
+	}
+	relay.AddConverter(cfg.Relay, relay.Converter[mrtp.EncodedFrame, Object]{Build: srv.framesToObjects})
+	return srv, nil
+}
+
+// framesToObjects derives the object cache of a track from its frame cache.
+func (s *Server) framesToObjects(cur *pipeline.CacheCursor[mrtp.EncodedFrame]) (*pipeline.Graph, *pipeline.Cache[Object], error) {
+	cache := newObjectCache(s.cfg.Cache)
+	pump := pipeline.NewPump[mrtp.EncodedFrame]()
+	m := NewFrameToObject()
+	g := pipeline.NewGraph()
+	if err := errors.Join(g.Attach(cur, pump), g.Connect(pump, m), g.Connect[Object](m, objectSink{cache})); err != nil {
+		return nil, nil, err
+	}
+	return g, cache, nil
 }
 
 // Serve accepts connections from l until ctx ends or l fails, serving each on
@@ -235,6 +250,12 @@ func (s *Server) subscribeUpstream(pub *serverSession, tn relay.TrackName, ns []
 	}
 	t.track = track
 	t.cache = newObjectCache(s.cfg.Cache)
+	if err := relay.SetCache(track, 0, t.cache); err != nil {
+		track.Unpublish()
+		_ = rt.Close()
+		fail(err)
+		return
+	}
 	close(t.ready)
 
 	pub.log.Info("track published", "track", tn)
@@ -340,47 +361,84 @@ func (ss *serverSession) handle(w moqtransport.ResponseWriter, m *moqtransport.M
 	}
 }
 
+// lookup returns the relay's track for name. A track published by another
+// protocol is served from the relay, any other one is subscribed to at its
+// MoQ publisher on first use.
+func (s *Server) lookup(ctx context.Context, ns []string, name string) (*relay.Track, error) {
+	tn := relay.TrackName{Namespace: strings.Join(ns, "/"), Name: name}
+	if t := s.cfg.Relay.Track(tn); t != nil && t.Publisher().Protocol() != Protocol {
+		return t, nil
+	}
+	t, err := s.track(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	return t.track, nil
+}
+
 // handleSubscribe runs on the session's control stream goroutine, so it
 // blocks the session's control messages until the publisher answers the
 // upstream subscription of a new track.
 func (ss *serverSession) handleSubscribe(w *moqtransport.SubscribeResponseWriter, m *moqtransport.SubscribeMessage) {
 	ss.rs.Touch()
 	s := ss.server
-	t, err := s.track(ss.rs.Context(), m.Namespace, m.Track)
+	track, err := s.lookup(ss.rs.Context(), m.Namespace, m.Track)
 	if err != nil {
-		code := moqtransport.ErrorCodeSubscribeInternal
-		if errors.Is(err, errNoTrack) {
-			code = moqtransport.ErrorCodeSubscribeTrackDoesNotExist
-		}
-		_ = w.Reject(code, err.Error())
+		_ = w.Reject(subscribeErrorCode(err), err.Error())
 		return
 	}
-	if err := w.Accept(); err != nil {
-		return
-	}
-	tn := t.track.Name()
-	ss.log.Info("subscribed", "track", tn)
-	go func() {
+	tn := track.Name()
+	ready := make(chan struct{})
+	sub, err := relay.Subscribe(track, 0, func(cur *pipeline.CacheCursor[Object]) (*pipeline.Graph, error) {
 		e := &egress{
 			cfg:   s.cfg.Egress,
-			cache: t.cache,
 			conn:  ss.conn,
 			pub:   w,
+			ready: ready,
 			onSkip: func(g uint64) {
 				ss.log.Debug("group dropped", "track", tn, "group", g)
 			},
 		}
-		err := e.run(ss.rs.Context())
+		g := pipeline.NewGraph()
+		if err := g.Attach(cur, e); err != nil {
+			return nil, err
+		}
+		return g, nil
+	})
+	if err != nil {
+		_ = w.Reject(subscribeErrorCode(err), err.Error())
+		return
+	}
+	if err := w.Accept(); err != nil {
+		sub.Close()
+		return
+	}
+	close(ready)
+	ss.log.Info("subscribed", "track", tn)
+	go func() {
+		select {
+		case <-sub.Done():
+		case <-ss.rs.Context().Done():
+			sub.Close()
+			return
+		}
+		err := sub.Err()
 		switch {
-		case errors.Is(err, ErrTrackEnded):
+		case errors.Is(err, moqtransport.ErrUnsusbcribed), ss.rs.Err() != nil:
+		case err == nil:
 			_ = w.CloseWithError(moqtransport.ErrorCodeSubscribeDoneTrackEnded, "track ended")
-		case errors.Is(err, moqtransport.ErrUnsusbcribed):
-		case ss.rs.Err() != nil:
 		default:
 			_ = w.CloseWithError(moqtransport.ErrorCodeSubscribeDoneInternal, err.Error())
 		}
 		ss.log.Info("subscription ended", "track", tn, "err", err)
 	}()
+}
+
+func subscribeErrorCode(err error) uint64 {
+	if errors.Is(err, errNoTrack) || errors.Is(err, relay.ErrNoCache) || errors.Is(err, relay.ErrUnpublished) {
+		return moqtransport.ErrorCodeSubscribeTrackDoesNotExist
+	}
+	return moqtransport.ErrorCodeSubscribeInternal
 }
 
 // nsKey is the map key of a namespace tuple. Relay track names join the

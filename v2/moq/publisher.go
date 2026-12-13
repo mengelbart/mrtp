@@ -129,12 +129,22 @@ func (p *Publisher) handleSubscribe(w *moqtransport.SubscribeResponseWriter, m *
 		return
 	}
 	p.wg.Go(func() {
-		e := &egress{cfg: p.cfg.Egress, cache: t.cache, conn: p.conn, pub: w}
-		err := e.run(p.ctx)
-		if errors.Is(err, ErrTrackEnded) {
+		if err := p.serve(w, t); err == nil {
 			_ = w.CloseWithError(moqtransport.ErrorCodeSubscribeDoneTrackEnded, "track ended")
 		}
 	})
+}
+
+// serve runs a graph that writes the cache of t to w until the subscription
+// ends.
+func (p *Publisher) serve(w *moqtransport.SubscribeResponseWriter, t *TrackSink) error {
+	e := &egress{cfg: p.cfg.Egress, conn: p.conn, pub: w}
+	g := pipeline.NewGraph()
+	if err := g.Attach(t.cache.Cursor(), e); err != nil {
+		return err
+	}
+	defer g.Close()
+	return g.Run(p.ctx)
 }
 
 // Close ends the session and waits for its subscriptions.

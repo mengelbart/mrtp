@@ -246,7 +246,7 @@ func (s objectSink) Write(p mrtp.Packet[Object]) error {
 	return nil
 }
 func (s objectSink) EndOfStream() error { return s.cache.EndOfStream() }
-func (s objectSink) Close() error       { return nil }
+func (s objectSink) Close() error       { return s.cache.EndOfStream() }
 
 var (
 	_ mrtp.Sink[mrtp.EncodedFrame]   = (*FrameToObject)(nil)

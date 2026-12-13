@@ -353,6 +353,10 @@ func (cur *CacheCursor[T]) Format() mrtp.Format {
 	return cur.format
 }
 
+// Latest reports the id of the newest kept group of the cursor's cache, false
+// for an empty cache.
+func (cur *CacheCursor[T]) Latest() (uint64, bool) { return cur.cache.Latest() }
+
 // Group is the id of the group the cursor reads or waits for.
 func (cur *CacheCursor[T]) Group() uint64 {
 	cur.cache.mu.Lock()

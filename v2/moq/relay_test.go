@@ -383,3 +383,118 @@ func TestRelayIVF(t *testing.T) {
 		t.Errorf("got %v groups, want %v", len(stats.groups), frames/gop)
 	}
 }
+
+// frameCollector records the frames it is written.
+type frameCollector struct {
+	mu     sync.Mutex
+	frames []mrtp.EncodedFrame
+	eos    chan struct{}
+}
+
+func (c *frameCollector) Negotiate(mrtp.Format) error { return nil }
+func (c *frameCollector) Close() error                { return nil }
+func (c *frameCollector) EndOfStream() error          { close(c.eos); return nil }
+func (c *frameCollector) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
+	f := *p.Value()
+	f.Config = cloneConfig(f.Config)
+	c.mu.Lock()
+	c.frames = append(c.frames, f)
+	c.mu.Unlock()
+	p.Release()
+	return nil
+}
+
+func cloneConfig(c *mrtp.VideoConfig) *mrtp.VideoConfig {
+	if c == nil {
+		return nil
+	}
+	cc := *c
+	return &cc
+}
+
+// TestRelayServesPipelineTrack publishes frames from a pipeline inside the
+// relay process and subscribes to them over the relay's MoQ server.
+func TestRelayServesPipelineTrack(t *testing.T) {
+	serverTLS, clientTLS := tlsConfigs(t)
+	quicConf := &quic.Config{MaxIdleTimeout: 5 * time.Second}
+	r := relay.New(relay.Config{})
+	t.Cleanup(func() { _ = r.Close() })
+	srv, err := moq.NewServer(moq.ServerConfig{Relay: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subLink := newLink(t, 0, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	ln, err := quic.Listen(subLink.relay, serverTLS, quicConf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() { _ = srv.Serve(ctx, ln) })
+
+	rs, err := r.NewSession("pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := relay.TrackName{Namespace: "room/alice", Name: "video"}
+	_, caches, err := relay.PublishFrames(rs, relay.TrackInfo{Name: name, Format: mrtp.EncodedVideo{Codec: mrtp.Fake}}, pipeline.CacheConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec := syncodec.DefaultConfig()
+	for _, o := range []syncodec.Option{syncodec.WithSeed(1), syncodec.WithKeyFrameInterval(15)} {
+		o(&codec)
+	}
+	src, err := fake.New(fake.Config{Model: fake.Statistical, Codec: codec, Duration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := pipeline.NewGraph()
+	if err := g.Connect(src, caches[0]); err != nil {
+		t.Fatal(err)
+	}
+	g.Terminal(src)
+
+	sub, err := moq.NewSubscriber(subLink.dial(t, clientTLS, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, err := sub.Subscribe(t.Context(), []string{"room", "alice"}, "video")
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	col := &frameCollector{eos: make(chan struct{})}
+	if err := track.Connect(col); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = track.Run(t.Context()) }()
+	t.Cleanup(func() { _ = track.Close(); _ = sub.Close() })
+
+	if err := g.Run(ctx); err != nil {
+		t.Fatalf("publisher pipeline: %v", err)
+	}
+	select {
+	case <-col.eos:
+	case <-time.After(5 * time.Second):
+		t.Fatal("subscriber got no end of stream")
+	}
+	col.mu.Lock()
+	defer col.mu.Unlock()
+	if len(col.frames) < 20 {
+		t.Fatalf("got %d frames, want at least 20", len(col.frames))
+	}
+	groups := map[uint64]bool{}
+	for i, f := range col.frames {
+		groups[f.Group] = true
+		if f.Keyframe != (f.Object == 0) {
+			t.Errorf("frame %d: keyframe %v at object %d", i, f.Keyframe, f.Object)
+		}
+		if f.Keyframe && (f.Config == nil || f.Config.Width == 0) {
+			t.Errorf("keyframe %d has no config: %+v", i, f.Config)
+		}
+	}
+	if !col.frames[0].Keyframe || len(groups) < 2 {
+		t.Errorf("first frame keyframe %v, %d groups", col.frames[0].Keyframe, len(groups))
+	}
+}
