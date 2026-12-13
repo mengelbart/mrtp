@@ -88,11 +88,10 @@ func (p *Publisher) Track(name string) (*TrackSink, error) {
 	if p.tracks[name] != nil {
 		return nil, errors.New("moq: track already exists")
 	}
-	t := &TrackSink{
-		pub:   p,
-		name:  name,
-		cache: newObjectCache(p.cfg.Cache),
-	}
+	cache := newObjectCache(p.cfg.Cache)
+	m := NewFrameToObject()
+	_ = m.Connect(objectSink{cache})
+	t := &TrackSink{pub: p, name: name, cache: cache, mapper: m}
 	p.tracks[name] = t
 	return t, nil
 }
@@ -150,16 +149,14 @@ func (p *Publisher) Close() error {
 // one object. A keyframe starts a new group. It sends TargetBitrate upstream
 // from the connection's pacing rate.
 type TrackSink struct {
-	pub   *Publisher
-	name  string
-	cache *pipeline.Cache[Object]
+	pub    *Publisher
+	name   string
+	cache  *pipeline.Cache[Object]
+	mapper *FrameToObject
 
-	mu      sync.Mutex
-	ups     []mrtp.Controllable
-	group   uint64
-	object  uint64
-	started bool
-	polled  time.Time
+	mu     sync.Mutex
+	ups    []mrtp.Controllable
+	polled time.Time
 }
 
 // LinkControl implements mrtp.ControlLinker.
@@ -171,28 +168,13 @@ func (t *TrackSink) LinkControl(up mrtp.Controllable) {
 
 // Negotiate implements mrtp.Sink. It takes any encoded video.
 func (t *TrackSink) Negotiate(f mrtp.Format) error {
-	if _, ok := f.(mrtp.EncodedVideo); !ok {
-		return errors.New("moq: track sink takes encoded video")
-	}
-	return nil
+	return t.mapper.Negotiate(f)
 }
 
 // Write implements mrtp.Sink.
 func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
-	defer p.Release()
-	f := p.Value()
 	now := time.Now()
-
 	t.mu.Lock()
-	switch {
-	case !t.started:
-		t.started = true
-	case f.Keyframe:
-		t.group++
-		t.object = 0
-	}
-	group, id := t.group, t.object
-	t.object++
 	var ups []mrtp.Controllable
 	if now.Sub(t.polled) >= t.pub.cfg.RateInterval {
 		t.polled = now
@@ -200,19 +182,19 @@ func (t *TrackSink) Write(p mrtp.Packet[mrtp.EncodedFrame]) error {
 	}
 	t.mu.Unlock()
 
-	appendObject(t.cache, group, id, appendFrame(nil, f, now))
+	err := t.mapper.Write(p)
 	if len(ups) > 0 {
 		if rate := t.pub.targetRate(); rate > 0 {
 			_ = mrtp.ControlAll(ups, mrtp.TargetBitrate{Bps: rate})
 		}
 	}
-	return nil
+	return err
 }
 
 // EndOfStream implements mrtp.Sink. Subscribers get the rest of the cache,
 // then SUBSCRIBE_DONE.
 func (t *TrackSink) EndOfStream() error {
-	_ = t.cache.EndOfStream()
+	_ = t.mapper.EndOfStream()
 	t.pub.removeTrack(t)
 	return nil
 }

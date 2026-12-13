@@ -29,6 +29,8 @@ var ErrTrackEnded = errors.New("moq: track ended")
 type Object struct {
 	ID      uint64
 	Payload []byte
+	// Group is the group of the object, set by the cache that holds it.
+	Group uint64
 }
 
 // Objects is the format of the objects in a track cache.
@@ -41,6 +43,8 @@ type objectPolicy struct{}
 func (objectPolicy) StartsGroup(*Object) bool { return false }
 
 func (objectPolicy) Size(o *Object) int { return len(o.Payload) }
+
+func (objectPolicy) Stamp(o *Object, group, _ uint64) { o.Group = group }
 
 var objectPool = pipeline.NewPool(
 	func() *Object { return &Object{} },

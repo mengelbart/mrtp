@@ -9,7 +9,6 @@ import (
 
 	"github.com/mengelbart/moqtransport"
 	"github.com/mengelbart/mrtp/v2"
-	"github.com/mengelbart/mrtp/v2/pipeline"
 	"github.com/quic-go/quic-go"
 )
 
@@ -87,10 +86,6 @@ func (s *Subscriber) Subscribe(ctx context.Context, namespace []string, name str
 	return &TrackSource{
 		rt:          rt,
 		VideoFormat: mrtp.EncodedVideo{Codec: mrtp.Fake},
-		pool: pipeline.NewPool(
-			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
-			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
-		),
 	}, nil
 }
 
@@ -117,7 +112,6 @@ type FrameInfo struct {
 // group from its first missing object.
 type TrackSource struct {
 	rt   *moqtransport.RemoteTrack
-	pool *pipeline.Pool[mrtp.EncodedFrame]
 	down mrtp.Sink[mrtp.EncodedFrame]
 
 	// VideoFormat is what the source reports as its format, since the
@@ -194,21 +188,8 @@ func (t *TrackSource) Run(ctx context.Context) error {
 		if drop {
 			continue
 		}
-		p := t.pool.Get()
-		f := p.Value()
-		f.Data = append(f.Data, h.data...)
-		f.PTS = h.pts
-		f.Duration = h.duration
-		f.Keyframe = h.keyframe
-		if h.config != nil {
-			f.Config = &mrtp.VideoConfig{
-				Width:    h.config.Width,
-				Height:   h.config.Height,
-				InitData: slices.Clone(h.config.InitData),
-			}
-		}
-		f.Group, f.Object = o.GroupID, o.ObjectID
-		f.Ingress = received
+		p := framePool.Get()
+		fillFrame(p.Value(), h, o.GroupID, o.ObjectID, received)
 		if err := t.down.Write(p); err != nil {
 			return err
 		}
