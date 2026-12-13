@@ -33,6 +33,9 @@ type Graph struct {
 	seen     map[mrtp.Element]bool
 	edges    []edge
 	terminal map[mrtp.Element]bool
+
+	bindOnce sync.Once
+	bindErr  error
 }
 
 // edge is a recorded connection together with the way to wire it up.
@@ -119,7 +122,7 @@ func (g *Graph) Run(ctx context.Context) error {
 	if len(g.elements) == 0 {
 		return nil
 	}
-	if err := g.bind(); err != nil {
+	if err := g.Bind(); err != nil {
 		return err
 	}
 	var drivers []mrtp.Driver
@@ -176,6 +179,15 @@ func (g *Graph) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Bind links control, wires and negotiates the graph's edges. Run does it
+// first, so calling Bind earlier only lets control events reach the graph's
+// elements before it runs. It does its work once and returns the same result
+// on every call.
+func (g *Graph) Bind() error {
+	g.bindOnce.Do(func() { g.bindErr = g.bind() })
+	return g.bindErr
 }
 
 // bind links control, wires and negotiates every recorded edge, in an order
