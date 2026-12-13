@@ -100,6 +100,25 @@ func TestCacheStartsAtNewestGroup(t *testing.T) {
 	wantEntry(t, cur, 1, 1)
 }
 
+func TestCacheCursorFresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newCacheEnv(t, CacheConfig{}, itemPolicy{})
+		if g := e.cache.CursorFresh(time.Second).Group(); g != 0 {
+			t.Fatalf("empty cache: group %v, want 0", g)
+		}
+		e.write(1, true)
+		time.Sleep(time.Second)
+		e.write(1, false)
+		if g := e.cache.CursorFresh(time.Second).Group(); g != 0 {
+			t.Fatalf("fresh group: group %v, want 0", g)
+		}
+		time.Sleep(time.Millisecond)
+		if g := e.cache.CursorFresh(time.Second).Group(); g != 1 {
+			t.Fatalf("stale group: group %v, want 1", g)
+		}
+	})
+}
+
 func TestCacheReadsAcrossGroups(t *testing.T) {
 	e := newCacheEnv(t, CacheConfig{}, itemPolicy{})
 	cur := e.cache.Cursor()

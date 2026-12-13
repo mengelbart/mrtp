@@ -116,11 +116,14 @@ func CacheOf[T any](t *Track, layer int) *pipeline.Cache[T] {
 // Subscription is one subscriber graph on a layer cache of a track.
 type Subscription struct {
 	track *Track
+	// layer is the layer read, -1 for a subscription over all layers.
 	layer int
-	unit  reflect.Type
-	// start opens the graph at a cursor of the given group, or of the newest
-	// group if start is false.
-	start func(group uint64, at bool) (*pipeline.Graph, error)
+	// held are the layers whose caches the subscription uses.
+	held []int
+	unit reflect.Type
+	// start opens the graph at a cursor of the given layer and group, or of
+	// the newest group if at is false.
+	start func(layer int, group uint64, at bool) (*pipeline.Graph, error)
 
 	done chan struct{}
 	// guarded by track.caches.mu
@@ -146,35 +149,48 @@ func Subscribe[T any](t *Track, layer int, build Build[T]) (*Subscription, error
 	if tc.closed {
 		return nil, ErrUnpublished
 	}
+	s := &Subscription{track: t, layer: layer, unit: u, done: make(chan struct{})}
+	lc, err := s.acquireLocked(r, layer)
+	if err != nil {
+		return nil, err
+	}
+	cache := lc.cache.(*pipeline.Cache[T])
+	s.start = func(_ int, group uint64, at bool) (*pipeline.Graph, error) {
+		cur := cache.Cursor()
+		if at {
+			cur = cache.CursorAt(group)
+		}
+		return build(cur)
+	}
+	return s.openLocked(layer)
+}
+
+// acquireLocked returns the cache of the subscription's unit on layer, starting
+// a converter's branch if there is no native cache, and holds it.
+func (s *Subscription) acquireLocked(r *Relay, layer int) (*layerCache, error) {
+	t, tc := s.track, &s.track.caches
 	if layer < 0 || layer >= len(tc.layers) {
 		return nil, fmt.Errorf("%w: %d", ErrNoLayer, layer)
 	}
-	lc := tc.layers[layer][u]
+	lc := tc.layers[layer][s.unit]
 	if lc == nil {
 		var err error
-		if lc, err = t.branchLocked(r, layer, u); err != nil {
+		if lc, err = t.branchLocked(r, layer, s.unit); err != nil {
+			s.endLocked(err)
 			return nil, err
 		}
-	}
-	cache := lc.cache.(*pipeline.Cache[T])
-	s := &Subscription{
-		track: t,
-		layer: layer,
-		unit:  u,
-		done:  make(chan struct{}),
-		start: func(group uint64, at bool) (*pipeline.Graph, error) {
-			cur := cache.Cursor()
-			if at {
-				cur = cache.CursorAt(group)
-			}
-			return build(cur)
-		},
 	}
 	if lc.branch != nil {
 		lc.subs++
 	}
-	tc.subs[s] = struct{}{}
-	if err := s.runLocked(0, false); err != nil {
+	s.held = append(s.held, layer)
+	return lc, nil
+}
+
+// openLocked registers s and starts its graph at layer.
+func (s *Subscription) openLocked(layer int) (*Subscription, error) {
+	s.track.caches.subs[s] = struct{}{}
+	if err := s.runLocked(layer, 0, false); err != nil {
 		s.endLocked(err)
 		return nil, err
 	}
@@ -220,8 +236,8 @@ func (t *Track) branchEnded(layer int, u reflect.Type, lc *layerCache) {
 
 // runLocked starts the subscriber graph and resubscribes it when it ends on a
 // format change.
-func (s *Subscription) runLocked(group uint64, at bool) error {
-	g, err := s.start(group, at)
+func (s *Subscription) runLocked(layer int, group uint64, at bool) error {
+	g, err := s.start(layer, group, at)
 	if err != nil {
 		return err
 	}
@@ -242,7 +258,11 @@ func (s *Subscription) ended(g *pipeline.Graph, err error) {
 	}
 	s.graph = nil
 	if fc, ok := errors.AsType[*pipeline.FormatChangeError](err); ok && !tc.closed {
-		if err = s.runLocked(fc.Group, true); err == nil {
+		layer := s.layer
+		if lch, ok := errors.AsType[*layerChange](err); ok {
+			layer = lch.layer
+		}
+		if err = s.runLocked(layer, fc.Group, true); err == nil {
 			return
 		}
 	}
@@ -258,11 +278,13 @@ func (s *Subscription) endLocked(err error) {
 	s.closed, s.err = true, err
 	tc := &s.track.caches
 	delete(tc.subs, s)
-	if lc := tc.layers[s.layer][s.unit]; lc != nil && lc.branch != nil {
-		lc.subs--
-		if lc.subs <= 0 {
-			delete(tc.layers[s.layer], s.unit)
-			go func() { _ = s.track.publisher.relay.runner.Remove(lc.branch) }()
+	for _, layer := range s.held {
+		if lc := tc.layers[layer][s.unit]; lc != nil && lc.branch != nil {
+			lc.subs--
+			if lc.subs <= 0 {
+				delete(tc.layers[layer], s.unit)
+				go func() { _ = s.track.publisher.relay.runner.Remove(lc.branch) }()
+			}
 		}
 	}
 	close(s.done)
@@ -280,7 +302,7 @@ func (s *Subscription) Err() error {
 	return s.err
 }
 
-// Layer is the layer the subscription reads.
+// Layer is the layer the subscription reads, -1 for one over all layers.
 func (s *Subscription) Layer() int { return s.layer }
 
 // Close stops the subscriber graph and waits for it to close. It is safe to

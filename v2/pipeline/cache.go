@@ -317,6 +317,25 @@ func (c *Cache[T]) Cursor() *CacheCursor[T] {
 	return cur
 }
 
+// CursorFresh returns a cursor at the start of the newest group if its first
+// packet arrived at most maxAge ago, and otherwise one waiting for the group
+// after it.
+func (c *Cache[T]) CursorFresh(maxAge time.Duration) *CacheCursor[T] {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.groups); n > 0 {
+		g := c.groups[n-1]
+		if len(g.items) > 0 && time.Since(g.items[0].arrival) <= maxAge {
+			return &CacheCursor[T]{cache: c, group: g.id}
+		}
+	}
+	cur := &CacheCursor[T]{cache: c}
+	if c.hasTop {
+		cur.group = c.top + 1
+	}
+	return cur
+}
+
 // CursorAt returns a cursor at the start of group, or of the oldest kept group
 // after it.
 func (c *Cache[T]) CursorAt(group uint64) *CacheCursor[T] {
@@ -376,19 +395,10 @@ func (cur *CacheCursor[T]) Pull(ctx context.Context) (mrtp.Packet[T], error) {
 // oldest kept group newer than it. At a group of another format it returns a
 // [FormatChangeError] without moving past the group.
 func (cur *CacheCursor[T]) Next(ctx context.Context) (mrtp.Packet[T], CacheEntry, error) {
-	c := cur.cache
 	for {
-		c.mu.Lock()
-		p, e, ok, err := cur.nextLocked()
-		closed, changed := c.closed, c.changed
-		c.mu.Unlock()
-		switch {
-		case err != nil:
-			return nil, CacheEntry{}, err
-		case ok:
-			return p, e, nil
-		case closed:
-			return nil, CacheEntry{}, io.EOF
+		p, e, changed, err := cur.Poll()
+		if err != nil || p != nil {
+			return p, e, err
 		}
 		select {
 		case <-ctx.Done():
@@ -396,6 +406,25 @@ func (cur *CacheCursor[T]) Next(ctx context.Context) (mrtp.Packet[T], CacheEntry
 		case <-changed:
 		}
 	}
+}
+
+// Poll is Next without blocking. If no packet is there yet it returns a nil
+// packet and a channel that is closed when the cache changes. At the end of the
+// stream it returns io.EOF.
+func (cur *CacheCursor[T]) Poll() (mrtp.Packet[T], CacheEntry, <-chan struct{}, error) {
+	c := cur.cache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, e, ok, err := cur.nextLocked()
+	switch {
+	case err != nil:
+		return nil, CacheEntry{}, nil, err
+	case ok:
+		return p, e, nil, nil
+	case c.closed:
+		return nil, CacheEntry{}, nil, io.EOF
+	}
+	return nil, CacheEntry{}, c.changed, nil
 }
 
 func (cur *CacheCursor[T]) nextLocked() (mrtp.Packet[T], CacheEntry, bool, error) {
