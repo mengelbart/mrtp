@@ -89,7 +89,7 @@ func (s *Subscriber) Subscribe(ctx context.Context, namespace []string, name str
 		VideoFormat: mrtp.EncodedVideo{Codec: mrtp.Fake},
 		pool: pipeline.NewPool(
 			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
-			func(f *mrtp.EncodedFrame) { f.Data = f.Data[:0] },
+			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
 		),
 	}, nil
 }
@@ -200,6 +200,8 @@ func (t *TrackSource) Run(ctx context.Context) error {
 		f.PTS = h.pts
 		f.Duration = h.duration
 		f.Keyframe = h.keyframe
+		f.Group, f.Object = o.GroupID, o.ObjectID
+		f.Ingress = received
 		if err := t.down.Write(p); err != nil {
 			return err
 		}

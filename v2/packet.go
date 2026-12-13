@@ -32,6 +32,14 @@ type EncodedFrame struct {
 	Duration time.Duration
 
 	Keyframe bool
+
+	// Group and Object locate the frame in its track: a group starts at a
+	// keyframe, and objects count from 0 within it.
+	Group, Object uint64
+	// Layer is the simulcast layer, indexed from the lowest quality up.
+	Layer int
+	// Ingress is when the frame entered the relay or pipeline, zero if unknown.
+	Ingress time.Time
 }
 
 // RTPPacket is one marshalled RTP packet.

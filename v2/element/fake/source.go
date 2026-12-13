@@ -70,7 +70,7 @@ func New(cfg Config) (*Source, error) {
 		duration:   cfg.Duration,
 		pool: pipeline.NewPool(
 			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
-			func(f *mrtp.EncodedFrame) { f.Data = f.Data[:0] },
+			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
 		),
 	}
 	s.driver = syncodec.NewDriver(gen, (*frameWriter)(s))

@@ -109,7 +109,7 @@ func NewIVFSource(reader io.ReadCloser) (*IVFSource, error) {
 		},
 		pool: pipeline.NewPool(
 			func() *mrtp.EncodedFrame { return &mrtp.EncodedFrame{} },
-			func(f *mrtp.EncodedFrame) { f.Data = f.Data[:0] },
+			func(f *mrtp.EncodedFrame) { *f = mrtp.EncodedFrame{Data: f.Data[:0]} },
 		),
 	}
 	if s.timebaseNum == 0 || s.timebaseDen == 0 {
