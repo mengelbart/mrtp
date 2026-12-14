@@ -70,7 +70,13 @@ func runRelay(ctx context.Context, args []string) error {
 		}
 		defer stop()
 	}
-	return srv.Serve(ctx, l)
+	if err := srv.Serve(ctx, l); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return err
+	}
+	return nil
 }
 
 // webrtcFlags configure the relay's WebRTC server.
