@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mrtp viewer</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #ddd; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #status {
+    position: fixed; left: 0; bottom: 0; padding: .4em .7em;
+    background: rgb(0 0 0 / .6); font: 13px ui-monospace, monospace;
+  }
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<div id="status" role="status">connecting</div>
+<script>
+"use strict";
+// URL parameters: room (test), relay (the one in config.json, else /ws of the
+// page's own host).
+const params = new URLSearchParams(location.search);
+const room = params.get("room") || "test";
+const retryDelay = 2000;
+
+const video = document.getElementById("video");
+const statusLine = document.getElementById("status");
+
+let ws = null;
+let pc = null;
+let retry = 0;
+// Streams of the room, the last one is shown.
+let streams = [];
+let prev = null;
+
+function setStatus(text) {
+  if (statusLine.textContent !== text) statusLine.textContent = text;
+}
+
+async function relayURL() {
+  if (params.has("relay")) return params.get("relay");
+  try {
+    const cfg = await (await fetch("config.json")).json();
+    if (cfg.relay) return cfg.relay;
+  } catch { /* use the page's own host */ }
+  const own = new URL("ws", location.href);
+  own.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  return own.href;
+}
+
+function show() {
+  const stream = streams.at(-1) ?? null;
+  if (video.srcObject === stream) return;
+  video.srcObject = stream;
+  prev = null;
+}
+
+function removeStream(stream) {
+  streams = streams.filter((s) => s !== stream);
+  show();
+}
+
+function reconnect() {
+  if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); ws = null; }
+  if (pc) { pc.oniceconnectionstatechange = null; pc.close(); pc = null; }
+  streams = [];
+  show();
+  setStatus("disconnected, reconnecting");
+  clearTimeout(retry);
+  retry = setTimeout(connect, retryDelay);
+}
+
+function send(msg) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+async function connect() {
+  const sock = new WebSocket(await relayURL());
+  const conn = new RTCPeerConnection();
+  // Serializes the handling of messages. Operations of a closed connection may
+  // never settle, so each connection has its own queue.
+  let queue = Promise.resolve();
+  ws = sock;
+  pc = conn;
+  sock.onopen = () => send({ type: "join", room });
+  sock.onclose = reconnect;
+  sock.onmessage = (e) => {
+    queue = queue.then(() => onMessage(conn, JSON.parse(e.data))).catch((err) => console.error(err));
+  };
+  conn.onicecandidate = (e) => {
+    if (e.candidate?.candidate) send({ type: "candidate", target: "subscribe", candidate: e.candidate.toJSON() });
+  };
+  conn.oniceconnectionstatechange = () => {
+    if (conn.iceConnectionState === "failed") reconnect();
+  };
+  conn.ontrack = (e) => {
+    const stream = e.streams[0];
+    if (!stream || e.track.kind !== "video") return;
+    if (!streams.includes(stream)) streams.push(stream);
+    stream.onremovetrack = () => { if (stream.getVideoTracks().length === 0) removeStream(stream); };
+    show();
+  };
+}
+
+async function onMessage(conn, m) {
+  if (conn !== pc) return;
+  switch (m.type) {
+  case "subscribe-offer":
+    await conn.setRemoteDescription({ type: "offer", sdp: m.sdp });
+    await conn.setLocalDescription(await conn.createAnswer());
+    send({ type: "subscribe-answer", sdp: conn.localDescription.sdp });
+    break;
+  case "error":
+    console.error("relay:", m.error);
+    break;
+  }
+}
+
+async function updateStatus() {
+  if (!pc || ws?.readyState !== WebSocket.OPEN) return;
+  const track = video.srcObject?.getVideoTracks()[0];
+  if (!track) { setStatus(`waiting for video in room ${room}`); return; }
+  const report = await pc.getStats();
+  let s = null;
+  report.forEach((r) => { if (r.type === "inbound-rtp" && r.trackIdentifier === track.id) s = r; });
+  if (!s?.frameWidth) { setStatus(`${pc.iceConnectionState}, waiting for a keyframe`); return; }
+  const kbps = prev && s.timestamp > prev.timestamp
+    ? Math.round((s.bytesReceived - prev.bytesReceived) * 8 / (s.timestamp - prev.timestamp)) : 0;
+  prev = s;
+  setStatus(`${pc.iceConnectionState} ${s.frameWidth}x${s.frameHeight} ${s.framesPerSecond ?? 0} fps ${kbps} kbit/s`);
+}
+
+setInterval(() => updateStatus().catch((err) => console.error(err)), 1000);
+connect();
+</script>
+</body>
+</html>

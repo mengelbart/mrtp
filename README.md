@@ -53,6 +53,35 @@ mrtp relay -webrtc-origins http://localhost:8081
 mrtp webpage
 ```
 
+### Webcam demo
+
+Stream a webcam of a Linux machine to a browser on another machine. The
+publisher captures and encodes VP8 with `ffmpeg` and sends it over MoQ to the
+relay, which bridges it to WebRTC:
+
+```
+scripts/webcam-demo.sh address [moq-pub flags]
+```
+
+`address` is the IP address of this machine that the viewer can reach. The
+script prints the URL to open in the browser. Flags such as `-device /dev/video2`, `-size 640x480` or
+`-rate 800000` select the camera, size and bitrate.
+
+The viewer needs to reach TCP ports 8080 (signaling) and 8081 (page) and UDP
+port 50000 (media). With firewalld, open them until the next reboot or firewall
+reload with:
+
+```
+sudo firewall-cmd --zone=public --add-port=8080/tcp --add-port=8081/tcp --add-port=50000/udp
+```
+
+Replace `public` with the zone of the interface that has `address`, see
+`firewall-cmd --get-active-zones`. Interfaces not listed there use the default
+zone, see `firewall-cmd --get-default-zone`.
+
+There is no access control: anyone who can reach the address can watch and
+publish. The bitrate is fixed and does not adapt to the network.
+
 `mrtp <command> -h` lists the flags of each command.
 
 ## Packages
