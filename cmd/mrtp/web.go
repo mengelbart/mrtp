@@ -16,7 +16,8 @@ import (
 //go:embed web
 var webFiles embed.FS
 
-// runWebPage serves the browser test page of the WebRTC relay.
+// runWebPage serves the browser test page and the viewer page of the WebRTC
+// relay.
 func runWebPage(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("webpage", flag.ExitOnError)
 	addr := fs.String("addr", "localhost:8081", "HTTP address of the test page")
@@ -54,7 +55,7 @@ func runWebPage(ctx context.Context, args []string) error {
 	return err
 }
 
-// webPageHandler serves the embedded page and its config.json naming the
+// webPageHandler serves the embedded pages and their config.json naming the
 // default relay.
 func webPageHandler(relayURL string) http.Handler {
 	sub, _ := fs.Sub(webFiles, "web")

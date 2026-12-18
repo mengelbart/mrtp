@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -22,13 +23,17 @@ func runMoQPub(ctx context.Context, args []string) error {
 	relayAddr := fs.String("relay", "localhost:4443", "relay address")
 	namespace := fs.String("namespace", "mrtp", "track namespace, tuple elements separated by /")
 	track := fs.String("track", "video", "track name")
-	source := fs.String("source", "fake", "media source: fake or ivf")
+	source := fs.String("source", "fake", "media source: fake, ivf or webcam (needs ffmpeg)")
 	file := fs.String("file", "", "IVF file of the ivf source")
 	duration := fs.Duration("duration", 0, "how long the fake source runs, 0 until interrupted")
-	rate := fs.Int("rate", 1_000_000, "initial target bitrate of the fake source in bit/s")
+	rate := fs.Int("rate", 1_000_000, "initial target bitrate of the fake source and bitrate of the webcam source in bit/s")
 	minRate := fs.Int("min-rate", 150_000, "minimum bitrate of the fake source in bit/s")
 	maxRate := fs.Int("max-rate", 1_500_000, "maximum bitrate of the fake source in bit/s")
-	gop := fs.Int("gop", 60, "frames per group (key frame interval) of the fake source")
+	gop := fs.Int("gop", 60, "frames per group (key frame interval) of the fake and webcam sources")
+	device := fs.String("device", "/dev/video0", "V4L2 device of the webcam source")
+	inputFormat := fs.String("input-format", "mjpeg", "format requested from the webcam, e.g. mjpeg or yuyv422, empty for ffmpeg's default")
+	size := fs.String("size", "1280x720", "video size of the webcam source")
+	fps := fs.Int("fps", 30, "frame rate of the webcam source")
 	var qf quicFlags
 	qf.register(fs, true)
 	_ = fs.Parse(args)
@@ -51,8 +56,21 @@ func runMoQPub(ctx context.Context, args []string) error {
 			return err
 		}
 		src, terminal = f, f
-	case "ivf":
-		r, err := os.Open(*file)
+	case "ivf", "webcam":
+		var r io.ReadCloser
+		var err error
+		if *source == "webcam" {
+			r, err = startWebcam(ctx, webcamConfig{
+				device:      *device,
+				inputFormat: *inputFormat,
+				size:        *size,
+				fps:         *fps,
+				rate:        *rate,
+				gop:         *gop,
+			})
+		} else {
+			r, err = os.Open(*file)
+		}
 		if err != nil {
 			return err
 		}
