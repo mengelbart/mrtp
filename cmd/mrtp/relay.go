@@ -50,6 +50,7 @@ func runRelay(ctx context.Context, args []string) error {
 		Cache:         pipeline.CacheConfig{MaxGroups: *cacheGroups},
 		Egress:        moq.EgressConfig{MaxDelay: *maxDelay},
 		AutoSubscribe: splitList(*autoSubscribe),
+		PacingRate:    pacingRate,
 	})
 	if err != nil {
 		return err
