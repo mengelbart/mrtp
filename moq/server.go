@@ -38,6 +38,9 @@ type ServerConfig struct {
 	// RateFactor scales the pacing rate to the media rate, for the framing
 	// overhead. Default 0.95.
 	RateFactor float64
+	// PacingRate returns a connection's pacing rate in bits per second, or 0
+	// if unknown. Without it no rate is signalled.
+	PacingRate func(*quic.Conn) uint64
 	// AutoSubscribe names the tracks that the server subscribes to as soon
 	// as a publisher announces a namespace, so that other protocols see
 	// them in the relay without a MoQ subscriber asking first. Failures are
@@ -614,7 +617,10 @@ func (ss *serverSession) handleSubscribe(w *moqtransport.SubscribeResponseWriter
 // pacingRate is the connection's pacing rate scaled by the server's RateFactor,
 // 0 while it is unknown.
 func (ss *serverSession) pacingRate() int {
-	return int(float64(ss.conn.qc.ConnectionStats().PacingRate) * ss.server.cfg.RateFactor)
+	if ss.server.cfg.PacingRate == nil {
+		return 0
+	}
+	return int(float64(ss.server.cfg.PacingRate(ss.conn.qc)) * ss.server.cfg.RateFactor)
 }
 
 func subscribeErrorCode(err error) uint64 {

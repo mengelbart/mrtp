@@ -621,7 +621,7 @@ func TestRelayStatesMoQDemand(t *testing.T) {
 	quicConf := &quic.Config{MaxIdleTimeout: 5 * time.Second}
 	r := relay.New(relay.Config{})
 	t.Cleanup(func() { _ = r.Close() })
-	srv, err := moq.NewServer(moq.ServerConfig{Relay: r, RateInterval: 20 * time.Millisecond})
+	srv, err := moq.NewServer(moq.ServerConfig{Relay: r, RateInterval: 20 * time.Millisecond, PacingRate: func(qc *quic.Conn) uint64 { return qc.ConnectionStats().PacingRate }})
 	if err != nil {
 		t.Fatal(err)
 	}

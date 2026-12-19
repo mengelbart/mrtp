@@ -23,6 +23,9 @@ type PublisherConfig struct {
 	// RateFactor scales the pacing rate to the media rate, for the
 	// framing overhead. Default 0.95.
 	RateFactor float64
+	// PacingRate returns the connection's pacing rate in bits per second, or
+	// 0 if unknown. Without it no rate is signalled.
+	PacingRate func(*quic.Conn) uint64
 }
 
 // Publisher is a MoQ client session that announces one namespace and
@@ -117,7 +120,10 @@ func (p *Publisher) targetRate() int {
 	p.mu.Lock()
 	n := len(p.tracks)
 	p.mu.Unlock()
-	rate := p.qc.ConnectionStats().PacingRate
+	var rate uint64
+	if p.cfg.PacingRate != nil {
+		rate = p.cfg.PacingRate(p.qc)
+	}
 	if rate == 0 || n == 0 {
 		return 0
 	}

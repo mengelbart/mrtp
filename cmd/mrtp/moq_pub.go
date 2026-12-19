@@ -77,7 +77,7 @@ func runMoQPub(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	pub, err := moq.NewPublisher(dialCtx, qc, splitNamespace(*namespace), moq.PublisherConfig{})
+	pub, err := moq.NewPublisher(dialCtx, qc, splitNamespace(*namespace), moq.PublisherConfig{PacingRate: pacingRate})
 	if err != nil {
 		return err
 	}
