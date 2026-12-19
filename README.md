@@ -27,7 +27,9 @@ go build ./cmd/mrtp
 ```
 
 `go.mod` replaces quic-go with [a fork](https://github.com/mengelbart/quic-go)
-that provides the hooks cca needs. MoQ support comes from
+that provides the hooks cca needs. The command uses it for `-cc` and the pacing
+rate. The library packages build against upstream quic-go and signal no rate
+unless given a `PacingRate` function. MoQ support comes from
 [moqtransport](https://github.com/mengelbart/moqtransport) v0.5.0, WebRTC from
 [rtc](https://github.com/mengelbart/rtc).
 

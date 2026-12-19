@@ -31,6 +31,10 @@ func (f *quicFlags) config() *quic.Config {
 	return &quic.Config{CongestionControl: f.cc}
 }
 
+// pacingRate reads the congestion controller's rate, which the quic-go fork
+// provides.
+func pacingRate(qc *quic.Conn) uint64 { return qc.ConnectionStats().PacingRate }
+
 func (f *quicFlags) clientTLS() *tls.Config {
 	return &tls.Config{InsecureSkipVerify: f.insecure, NextProtos: []string{moq.ALPN}}
 }
