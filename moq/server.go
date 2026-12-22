@@ -1,3 +1,5 @@
+// Package moq is the relay's MoQ adapter, with publisher and subscriber clients,
+// built on github.com/mengelbart/moqtransport.
 package moq
 
 import (

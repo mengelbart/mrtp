@@ -1,4 +1,4 @@
-// Command mrtp runs the v2 media relay and its research clients.
+// Command mrtp runs the media relay and its research clients.
 package main
 
 import (

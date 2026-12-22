@@ -6,7 +6,7 @@ import (
 )
 
 // Codec identifies a media codec. It is the single codec type shared by the
-// media pipelines (gstreamer, Go) and the transports.
+// media pipelines and the transports.
 type Codec int
 
 const (
@@ -15,7 +15,7 @@ const (
 	VP9
 	AV1
 
-	// Fake is a synthetic codec for RTP-only experiments. Its frames carry no
+	// Fake is a synthetic codec for experiments. Its frames carry no
 	// real media, only a size and a timestamp. Not every pipeline supports it.
 	Fake
 )

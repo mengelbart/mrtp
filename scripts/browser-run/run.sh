@@ -11,7 +11,7 @@
 # Environment:
 #   CHROME        Chrome binary (google-chrome)
 #   CHROME_FLAGS  extra Chrome flags, e.g. --no-sandbox inside a sandbox
-#   RELAY_FLAGS   extra relay flags, e.g. "-webrtc-cc scream"
+#   RELAY_FLAGS   extra relay flags, e.g. "-webrtc-cc none"
 #   OUT           directory for the logs (a new temporary directory)
 #   MOQ_PORT, RELAY_PORT, UDP_PORT, PAGE_PORT, CDP_PORT
 #                 ports (4443, 8080, 50000, 8081, 9333)
@@ -19,7 +19,7 @@ set -euo pipefail
 unset CDPATH
 
 dir=$(cd "$(dirname "$0")" && pwd)
-v2=$(cd "$dir/../.." && pwd)
+root=$(cd "$dir/../.." && pwd)
 CHROME=${CHROME:-google-chrome}
 OUT=${OUT:-$(mktemp -d)}
 MOQ_PORT=${MOQ_PORT:-4443}
@@ -37,8 +37,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "$v2" && go build -o "$OUT/mrtp" ./cmd/mrtp)
-(cd "$v2/webrtc/pioncheck" && go build -o "$OUT/pionpeer" ./cmd/pionpeer)
+(cd "$root" && go build -o "$OUT/mrtp" ./cmd/mrtp)
+(cd "$root/webrtc/pioncheck" && go build -o "$OUT/pionpeer" ./cmd/pionpeer)
 
 # shellcheck disable=SC2086
 "$OUT/mrtp" relay -addr "127.0.0.1:$MOQ_PORT" \
