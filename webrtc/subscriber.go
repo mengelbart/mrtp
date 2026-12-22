@@ -3,6 +3,7 @@ package webrtc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -19,6 +20,10 @@ import (
 
 // allocationTick is how often layers are selected and probes sent.
 const allocationTick = 20 * time.Millisecond
+
+// maxAnswerFailures is how many answers in a row may fail before the sections
+// are only offered again once they change.
+const maxAnswerFailures = 3
 
 // section is one m-section of the subscriber offers. Sections are never
 // removed or reused.
@@ -48,8 +53,11 @@ type subscriber struct {
 	// offered is the offer in flight, offeredDowns its tracks by m-section.
 	offered      *jsep.Local
 	offeredDowns []*downTrack
-	// changed is set if sections differ from the latest offer.
+	// changed is set if sections differ from the latest offer, or if they are
+	// to be offered again after a failed answer.
 	changed bool
+	// failures counts the failed answers since the last accepted one.
+	failures int
 	// pacer is set once the first answer started the connection.
 	pacer   *pacer.Pacer
 	cancel  context.CancelFunc
@@ -184,10 +192,16 @@ func (s *subscriber) handleAnswer(raw string) error {
 		err = s.startLocked(a)
 	}
 	if err != nil {
-		// The next negotiate offers the sections again.
-		s.changed = true
-		return err
+		s.failures++
+		if s.failures < maxAnswerFailures {
+			// The next negotiate offers the sections again.
+			s.changed = true
+			return err
+		}
+		s.client.log.Warn("subscribe answers keep failing", "failures", s.failures)
+		return fmt.Errorf("%d subscribe answers failed, next offer when the room's tracks change: %w", s.failures, err)
 	}
+	s.failures = 0
 	for i, d := range s.offeredDowns {
 		if d != nil && a.receiving[i] {
 			d.activate(s.pacer, a.rtx[i])
