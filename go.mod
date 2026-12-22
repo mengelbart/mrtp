@@ -3,10 +3,10 @@ module github.com/mengelbart/mrtp
 go 1.27
 
 require (
-	github.com/mengelbart/cca v0.0.0-20261212112729-6a1ea9a66b51
+	github.com/mengelbart/cca v0.0.0-20261222161740-90316acbe220
 	github.com/mengelbart/moqtransport v0.5.0
 	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee
-	github.com/mengelbart/rtc v0.0.0-20261213184758-0bf03b381357
+	github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392
 	github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6
@@ -16,7 +16,7 @@ require (
 
 require (
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/mengelbart/cca/pion/rtcpfb v0.0.0-20261212112729-6a1ea9a66b51 // indirect
+	github.com/mengelbart/cca/pion/rtcpfb v0.0.0-20261222161740-90316acbe220 // indirect
 	github.com/mengelbart/qlog v0.1.0 // indirect
 	github.com/pion/dtls/v4 v4.0.3 // indirect
 	github.com/pion/ice/v5 v5.0.0-rc.11 // indirect
@@ -35,4 +35,4 @@ require (
 	golang.org/x/time v0.14.0 // indirect
 )
 
-replace github.com/quic-go/quic-go => github.com/mengelbart/quic-go v0.7.1-0.20261210113825-490e6f603088
+replace github.com/quic-go/quic-go => github.com/mengelbart/quic-go v0.7.1-0.20261214162849-3cd862943e52
