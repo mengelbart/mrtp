@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,7 +28,36 @@ type codecConfig struct {
 }
 
 func configOf(c jsep.Codec) codecConfig {
-	return codecConfig{name: strings.ToLower(c.Name), clockRate: c.ClockRate, channels: c.Channels, fmtp: c.Fmtp}
+	return codecConfig{name: strings.ToLower(c.Name), clockRate: c.ClockRate, channels: c.Channels, fmtp: offerFmtp(c)}
+}
+
+// offerFmtp returns the format parameters subscribers are offered c with. They
+// are the same for all configurations a receiver may treat as one codec, which
+// a BUNDLE group needs to use one payload type for them. Limits and preferences
+// of the publisher as a receiver are left out.
+func offerFmtp(c jsep.Codec) string {
+	params := map[string]string{}
+	for p := range strings.SplitSeq(strings.ToLower(c.Fmtp), ";") {
+		k, v, _ := strings.Cut(strings.TrimSpace(p), "=")
+		params[k] = v
+	}
+	param := func(name, def string) string { return cmp.Or(params[name], def) }
+	switch strings.ToLower(c.Name) {
+	case "opus":
+		return "minptime=10;useinbandfec=1"
+	case "vp9":
+		return "profile-id=" + param("profile-id", "0")
+	case "av1":
+		return "profile=" + param("profile", "0")
+	case "h264":
+		// The default is the Baseline profile (RFC 6184, section 8.1).
+		id := param("profile-level-id", "42000a")
+		if len(id) == 6 {
+			id = id[:4] + offerH264Level
+		}
+		return "level-asymmetry-allowed=1;packetization-mode=" + param("packetization-mode", "0") + ";profile-level-id=" + id
+	}
+	return ""
 }
 
 // dynamicPTs are the payload types for configurations whose outCodecs entry
@@ -62,6 +92,8 @@ const (
 	// outTransportCCID is the transport-cc header extension id of subscriber offers.
 	outTransportCCID = 3
 	outCNAME         = "mrtp"
+	// offerH264Level is the level_idc of all H264 offers, level 3.1.
+	offerH264Level = "1f"
 )
 
 // publishExtensions are the header extensions publish answers accept.
@@ -255,6 +287,7 @@ func subscribeMedia(mid string, d *downTrack) jsep.Media {
 	}
 	c := t.codec
 	c.PayloadType = d.pt
+	c.Fmtp = offerFmtp(c)
 	c.Feedback = []string{jsep.FeedbackTransportCC}
 	if kind == jsep.KindVideo {
 		c.Feedback = append(c.Feedback, jsep.FeedbackNACK, jsep.FeedbackPLI, jsep.FeedbackFIR)

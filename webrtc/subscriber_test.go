@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/mengelbart/rtc/jsep"
@@ -49,7 +50,7 @@ func TestPayloadTypes(t *testing.T) {
 	}
 
 	for i := range 100 {
-		if _, ok := s.payloadTypesLocked(video("VP9", string(rune('a'+i)))); !ok {
+		if _, ok := s.payloadTypesLocked(video("VP9", fmt.Sprintf("profile-id=%d", i))); !ok {
 			return
 		}
 	}

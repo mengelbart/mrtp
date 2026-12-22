@@ -84,6 +84,10 @@ type testClient struct {
 	// badAnswer is the number of the subscribe offer to answer with invalid
 	// SDP, 0 for none.
 	badAnswer atomic.Int64
+	// answered counts the subscribe answers sent.
+	answered atomic.Int64
+	// vp8Fmtp are the format parameters publishVP8 offers, empty for none.
+	vp8Fmtp string
 
 	mu  sync.Mutex
 	pub *pion.PeerConnection
@@ -203,6 +207,7 @@ func (c *testClient) answerSubscribe(sdp string) error {
 		answerSDP = "invalid"
 	}
 	c.send(mwebrtc.Message{Type: mwebrtc.TypeSubscribeAnswer, SDP: answerSDP})
+	c.answered.Add(1)
 	return nil
 }
 
@@ -284,7 +289,15 @@ func (c *testClient) publishVP8(trackID string, rids []string, done <-chan struc
 		c.t.Fatal(err)
 	}
 	<-gathered
-	c.send(mwebrtc.Message{Type: mwebrtc.TypePublishOffer, SDP: pc.LocalDescription().SDP})
+	offerSDP := pc.LocalDescription().SDP
+	if c.vp8Fmtp != "" {
+		const rtpmap = "a=rtpmap:96 VP8/90000\r\n"
+		if !strings.Contains(offerSDP, rtpmap) {
+			c.t.Fatalf("no VP8 with payload type 96 in offer:\n%s", offerSDP)
+		}
+		offerSDP = strings.ReplaceAll(offerSDP, rtpmap, rtpmap+"a=fmtp:96 "+c.vp8Fmtp+"\r\n")
+	}
+	c.send(mwebrtc.Message{Type: mwebrtc.TypePublishOffer, SDP: offerSDP})
 	select {
 	case sdp := <-c.answers:
 		if err := pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: sdp}); err != nil {
