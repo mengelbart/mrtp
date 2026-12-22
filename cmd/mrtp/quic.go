@@ -21,7 +21,7 @@ type quicFlags struct {
 }
 
 func (f *quicFlags) register(fs *flag.FlagSet, client bool) {
-	fs.StringVar(&f.cc, "cc", "reno", "congestion controller of the QUIC connections: reno or a cca registry name (copa, gcc)")
+	fs.StringVar(&f.cc, "cc", "copa", "congestion controller of the QUIC connections: reno or a cca registry name (copa, gcc)")
 	if client {
 		fs.BoolVar(&f.insecure, "insecure", false, "skip verification of the relay's certificate")
 	}
