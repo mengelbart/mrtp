@@ -525,11 +525,16 @@ func TestJoinErrors(t *testing.T) {
 	}
 }
 
-// TestSimulcastSwitchUp runs the subscriber unpaced, so the switch depends
-// only on the published layers. A cca controller on loopback stays at a few
-// hundred kbit/s (mengelbart/cca#30).
 func TestSimulcastSwitchUp(t *testing.T) {
-	r := newTestRelay(t, false)
+	t.Run("unpaced", func(t *testing.T) { testSimulcastSwitchUp(t, false) })
+	t.Run("gcc", func(t *testing.T) { testSimulcastSwitchUp(t, true) })
+}
+
+// testSimulcastSwitchUp checks that a subscriber starts on the lowest layer
+// and reaches the highest one.
+func testSimulcastSwitchUp(t *testing.T, gcc bool) {
+	t.Helper()
+	r := newTestRelay(t, gcc)
 	alice := newTestClient(t, r, "room", "alice")
 	bob := newTestClient(t, r, "room", "bob")
 	done := make(chan struct{})
@@ -550,5 +555,5 @@ func TestSimulcastSwitchUp(t *testing.T) {
 	if l := rcv.layer.Load(); l != 0 {
 		t.Errorf("started on layer %d, want 0", l)
 	}
-	waitFor(t, "switch to the highest layer", 10*time.Second, func() bool { return rcv.layer.Load() == 2 })
+	waitFor(t, "switch to the highest layer", 20*time.Second, func() bool { return rcv.layer.Load() == 2 })
 }
