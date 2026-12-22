@@ -1,3 +1,4 @@
+// Package mediafile reads and writes encoded video in IVF files.
 package mediafile
 
 import (
