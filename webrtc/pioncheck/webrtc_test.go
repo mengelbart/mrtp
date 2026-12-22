@@ -81,6 +81,9 @@ type testClient struct {
 	tracks  chan *pion.TrackRemote
 	offers  atomic.Int64
 	plis    atomic.Int64
+	// badAnswer is the number of the subscribe offer to answer with invalid
+	// SDP, 0 for none.
+	badAnswer atomic.Int64
 
 	mu  sync.Mutex
 	pub *pion.PeerConnection
@@ -195,7 +198,11 @@ func (c *testClient) answerSubscribe(sdp string) error {
 		return err
 	}
 	<-gathered
-	c.send(mwebrtc.Message{Type: mwebrtc.TypeSubscribeAnswer, SDP: pc.LocalDescription().SDP})
+	answerSDP := pc.LocalDescription().SDP
+	if c.offers.Load() == c.badAnswer.Load() {
+		answerSDP = "invalid"
+	}
+	c.send(mwebrtc.Message{Type: mwebrtc.TypeSubscribeAnswer, SDP: answerSDP})
 	return nil
 }
 
