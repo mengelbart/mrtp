@@ -12,8 +12,8 @@ github.com/mengelbart/qlog v0.1.0 h1:8cDMuCMcKtzkPXUU5FF7OBwqKiy+De0GKvIvNawifoA
 github.com/mengelbart/qlog v0.1.0/go.mod h1:nIlGcUugkfDu41B8LKdAwjHQ1NxAF54D9hS2EDOlVyk=
 github.com/mengelbart/quic-go v0.7.1-0.20261214162849-3cd862943e52 h1:/ETKfuXb5EtLgdN+NPePWVQC9+C5RpXSt9t/otjtnWs=
 github.com/mengelbart/quic-go v0.7.1-0.20261214162849-3cd862943e52/go.mod h1:0zDDmjGI+jba8K+3jSJmdCPrJwLvF2+wLpl1Vhbmv0A=
-github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392 h1:Uxe45atAyIMtrpHthmw4GG+JPj2RBXdZqvFX/8UIyfk=
-github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392/go.mod h1:cgnB1RxfmYitGbtoabEVzHAUJWaPN+Af9PsQt3Ab7+s=
+github.com/mengelbart/rtc v0.0.0-20261227100408-902d0954ae79 h1:QqQilbd91fFwSuN1K4pTTdvmtgBDwwHLXsCz8O3WgZU=
+github.com/mengelbart/rtc v0.0.0-20261227100408-902d0954ae79/go.mod h1:cgnB1RxfmYitGbtoabEVzHAUJWaPN+Af9PsQt3Ab7+s=
 github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d h1:IRqIvzzakJKGJfTitqAqfIetzVneoBPvtHFG9xeAQKw=
 github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d/go.mod h1:hgiTq75XXwOFJlusVaHmql9gBvxnQYStz8+whoHsh6k=
 github.com/pion/datachannel v1.6.4 h1:yFynqnFQ2Z+R01+kJmcU6SAMemRst972ZjKJVtb8/4Y=

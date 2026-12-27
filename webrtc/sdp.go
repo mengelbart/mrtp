@@ -154,6 +154,24 @@ func (m *publishMedia) rids() []string {
 	return rids
 }
 
+// ccfb reports whether the relay sends CCFB instead of transport-cc, which it
+// does if every section it receives offers it for all forwardable codecs.
+func (o *publishOffer) ccfb() bool {
+	found := false
+	for _, m := range o.media {
+		if !m.sends() {
+			continue
+		}
+		for _, pc := range m.codecs {
+			if !slices.Contains(pc.codec.Feedback, jsep.FeedbackCCFB) {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
+}
+
 func parsePublishOffer(raw string) (*publishOffer, error) {
 	d, err := jsep.Parse(raw)
 	if err != nil {
@@ -223,9 +241,15 @@ func keyframeCodec(c jsep.Codec) keyframe.Codec {
 
 // publishAnswer writes the ICE-lite, DTLS passive answer receiving the
 // forwardable codecs of each sending section, with NACK and RTX for video, and
-// the first alternative of each simulcast layer.
+// the first alternative of each simulcast layer. It accepts either CCFB or
+// transport-cc.
 func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) {
 	l := jsep.Local{Transport: local}
+	ccfb := o.ccfb()
+	extensions := publishExtensions
+	if ccfb {
+		extensions = slices.DeleteFunc(slices.Clone(extensions), func(e jsep.HeaderExtension) bool { return e.URI == jsep.ExtTransportCC })
+	}
 	for _, m := range o.media {
 		if !m.sends() {
 			l.Media = append(l.Media, jsep.Media{Mid: m.Mid, Kind: m.Kind, Protocol: m.Protocol, Rejected: true})
@@ -236,13 +260,16 @@ func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) 
 			Kind:             m.Kind,
 			Protocol:         m.Protocol,
 			Direction:        jsep.DirectionRecvOnly,
-			HeaderExtensions: jsep.MatchHeaderExtensions(m.HeaderExtensions, publishExtensions),
+			HeaderExtensions: jsep.MatchHeaderExtensions(m.HeaderExtensions, extensions),
+		}
+		if ccfb {
+			am.Feedback = []string{jsep.FeedbackCCFB}
 		}
 		for _, pc := range m.codecs {
 			c := *pc.codec
 			c.Feedback = nil
 			want := []string{jsep.FeedbackPLI, jsep.FeedbackFIR}
-			if m.tcc != 0 {
+			if !ccfb && m.tcc != 0 {
 				want = append(want, jsep.FeedbackTransportCC)
 			}
 			if m.Kind == jsep.KindVideo {
@@ -283,6 +310,7 @@ func subscribeMedia(mid string, d *downTrack) jsep.Media {
 	m := jsep.Media{
 		Mid:              mid,
 		Kind:             kind,
+		Feedback:         []string{jsep.FeedbackCCFB},
 		HeaderExtensions: []jsep.HeaderExtension{{ID: outTransportCCID, URI: jsep.ExtTransportCC}},
 	}
 	c := t.codec
@@ -319,8 +347,19 @@ type subscribeAnswer struct {
 	role   transport.DTLSRole
 	// transportCC is set if the client accepted transport-cc feedback.
 	transportCC bool
+	// ccfb is set if the client accepted CCFB for all media it receives.
+	ccfb bool
+	// videoWithoutRTX is set if the client receives video without RTX.
+	videoWithoutRTX bool
 	// receiving and rtx are indexed like the m-sections.
 	receiving, rtx []bool
+}
+
+// useCCFB reports whether the server relies on CCFB. Without RTX, a
+// retransmission has the SSRC and sequence number of the original, which CCFB
+// cannot tell apart, so transport-cc is preferred.
+func (a subscribeAnswer) useCCFB() bool {
+	return a.ccfb && (!a.videoWithoutRTX || !a.transportCC)
 }
 
 func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error) {
@@ -335,6 +374,7 @@ func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error)
 	if a.role, err = jsep.CheckAnswer(offer, d); err != nil {
 		return a, fmt.Errorf("subscribe answer: %w", err)
 	}
+	ccfb := true
 	for i, s := range d.Sections {
 		receiving := !s.Rejected && s.Direction != jsep.DirectionInactive
 		a.receiving = append(a.receiving, receiving)
@@ -347,7 +387,16 @@ func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error)
 		if _, ok := s.HeaderExtensionID(jsep.ExtTransportCC); ok && receiving {
 			a.transportCC = true
 		}
+		if !receiving {
+			continue
+		}
+		if s.Kind == jsep.KindVideo && !rtx {
+			a.videoWithoutRTX = true
+		}
+		media, _ := s.Codec(offer.Media[i].Codecs[0].PayloadType)
+		ccfb = ccfb && slices.Contains(media.Feedback, jsep.FeedbackCCFB)
 	}
+	a.ccfb = ccfb && slices.Contains(a.receiving, true)
 	a.remote = d.Transport()
 	if len(a.remote.Fingerprints) == 0 {
 		return a, errors.New("subscribe answer has no media")

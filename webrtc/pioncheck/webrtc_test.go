@@ -46,8 +46,9 @@ func newTestRelay(t *testing.T, gcc bool) *testRelay {
 	return newTestRelayOn(t, conn, gcc)
 }
 
-// newTestRelayOn is newTestRelay with the media transport on conn.
-func newTestRelayOn(t *testing.T, conn net.PacketConn, gcc bool) *testRelay {
+// newTestRelayOn is newTestRelay with the media transport on conn. mods change
+// the server's configuration.
+func newTestRelayOn(t *testing.T, conn net.PacketConn, gcc bool, mods ...func(*mwebrtc.Config)) *testRelay {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
@@ -71,6 +72,9 @@ func newTestRelayOn(t *testing.T, conn net.PacketConn, gcc bool) *testRelay {
 			return c
 		}
 	}
+	for _, mod := range mods {
+		mod(&cfg)
+	}
 	srv, err := mwebrtc.NewServer(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +96,9 @@ type testClient struct {
 	tracks  chan *pion.TrackRemote
 	offers  atomic.Int64
 	plis    atomic.Int64
+	// ccfbs counts the received packets the relay reported to the publisher
+	// with CCFB, ects those of them that arrived with ECT(0).
+	ccfbs, ects atomic.Int64
 	// badAnswer is the number of the subscribe offer to answer with invalid
 	// SDP, 0 for none.
 	badAnswer atomic.Int64
@@ -105,7 +112,10 @@ type testClient struct {
 	sub *pion.PeerConnection
 }
 
-func newTestClient(t *testing.T, r *testRelay, room, name string) *testClient {
+// pionConfig changes the media configuration of a client.
+type pionConfig func(*pion.MediaEngine, *interceptor.Registry) error
+
+func newTestClient(t *testing.T, r *testRelay, room, name string, cfgs ...pionConfig) *testClient {
 	t.Helper()
 	var se pion.SettingEngine
 	se.SetIncludeLoopbackCandidate(true)
@@ -113,11 +123,11 @@ func newTestClient(t *testing.T, r *testRelay, room, name string) *testClient {
 		ifc, err := net.InterfaceByName(name)
 		return err == nil && ifc.Flags&net.FlagLoopback != 0
 	})
-	return newTestClientWith(t, r, room, name, se)
+	return newTestClientWith(t, r, room, name, se, cfgs...)
 }
 
 // newTestClientWith is newTestClient with the network settings of se.
-func newTestClientWith(t *testing.T, r *testRelay, room, name string, se pion.SettingEngine) *testClient {
+func newTestClientWith(t *testing.T, r *testRelay, room, name string, se pion.SettingEngine, cfgs ...pionConfig) *testClient {
 	t.Helper()
 	ws, err := websocket.Dial(r.url, "", r.origin)
 	if err != nil {
@@ -130,6 +140,11 @@ func newTestClientWith(t *testing.T, r *testRelay, room, name string, se pion.Se
 		t.Fatal(err)
 	}
 	ir := &interceptor.Registry{}
+	for _, cfg := range cfgs {
+		if err := cfg(m, ir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := pion.RegisterDefaultInterceptors(m, ir); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +243,19 @@ func (c *testClient) answerSubscribe(sdp string) error {
 	return nil
 }
 
+func (c *testClient) countCCFB(p *rtcp.CCFeedbackReport) {
+	for _, b := range p.ReportBlocks {
+		for _, m := range b.MetricBlocks {
+			if m.Received {
+				c.ccfbs.Add(1)
+				if m.ECN == rtcp.ECNECT0 {
+					c.ects.Add(1)
+				}
+			}
+		}
+	}
+}
+
 // layerPackets is the number of 1000 byte packets per frame of each
 // simulcast layer, about 240 kbit/s, 720 kbit/s and 1.9 Mbit/s at 30 fps.
 var layerPackets = []int{1, 3, 8}
@@ -283,9 +311,12 @@ func (c *testClient) publishVP8(trackID string, rids []string, done <-chan struc
 				return
 			}
 			for _, p := range pkts {
-				if _, ok := p.(*rtcp.PictureLossIndication); ok {
+				switch p := p.(type) {
+				case *rtcp.PictureLossIndication:
 					c.plis.Add(1)
 					keyframe[i].Store(true)
+				case *rtcp.CCFeedbackReport:
+					c.countCCFB(p)
 				}
 			}
 		}
@@ -566,11 +597,20 @@ func TestSimulcastSwitchUp(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		gcc  bool
-	}{{"unpaced", false}, {"gcc", true}} {
+		cfgs []pionConfig
+	}{
+		{"unpaced", false, nil},
+		{"gcc", true, nil},
+		{"gcc-ccfb", true, []pionConfig{pion.ConfigureCongestionControlFeedback}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newTestRelay(t, tc.gcc)
-			rcv := startSimulcast(t, r, newTestClient(t, r, "room", "alice"), newTestClient(t, r, "room", "bob"))
+			alice := newTestClient(t, r, "room", "alice", tc.cfgs...)
+			rcv := startSimulcast(t, r, alice, newTestClient(t, r, "room", "bob", tc.cfgs...))
 			waitFor(t, "switch to the highest layer", 20*time.Second, func() bool { return rcv.layer.Load() == 2 })
+			if got, want := alice.ccfbs.Load() > 0, tc.cfgs != nil; got != want {
+				t.Errorf("CCFB at the publisher: %v, want %v", got, want)
+			}
 		})
 	}
 }

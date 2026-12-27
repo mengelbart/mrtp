@@ -64,7 +64,7 @@ type downTrack struct {
 	hasSrc bool
 	// lastRequest is when a keyframe was requested last.
 	lastRequest time.Time
-	// responder is nil for audio.
+	// responder is nil if NACKs are not answered.
 	responder *nack.Responder
 	rw        *rewrite.Rewriter
 	// upSince is when the budget started to fit a higher layer, zero while
@@ -92,15 +92,16 @@ func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTra
 }
 
 // activate starts forwarding through p once the subscriber accepted the
-// track.
-func (d *downTrack) activate(p *pacer.Pacer, rtx bool) {
+// track. With CCFB, NACKs are only answered over RTX, since feedback for a
+// retransmission with the original sequence number is ambiguous.
+func (d *downTrack) activate(p *pacer.Pacer, rtx, ccfb bool) {
 	d.mu.Lock()
 	if d.pacer != nil {
 		d.mu.Unlock()
 		return
 	}
 	d.pacer, d.rtx = p, rtx
-	if d.video {
+	if d.video && (rtx || !ccfb) {
 		cfg := nack.ResponderConfig{SSRC: d.ssrc}
 		if rtx {
 			cfg.RTX = &nack.RTX{SSRC: d.rtxSSRC, PayloadType: d.rtxPT}

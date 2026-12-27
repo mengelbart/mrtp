@@ -12,7 +12,8 @@ SCReAM and NADA experiments) is available at the tag
 - A relay that forwards MoQ and WebRTC tracks and bridges them in both
   directions.
 - Per-subscriber congestion control from [cca](https://github.com/mengelbart/cca)
-  (by default `gcc` for WebRTC and `copa` for QUIC).
+  (by default `gcc` for WebRTC and `copa` for QUIC). WebRTC feedback is CCFB
+  (RFC 8888) or transport-cc, `-webrtc-ecn` enables ECN with CCFB.
 - A pipeline framework with elements for fake and IVF sources, IVF sinks and
   RTP packetization.
 - MoQ publisher and subscriber clients and a browser test page for the WebRTC

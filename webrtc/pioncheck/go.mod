@@ -6,7 +6,7 @@ require (
 	github.com/mengelbart/cca v0.0.0-20261222161740-90316acbe220
 	github.com/mengelbart/mrtp v0.0.0-00010101000000-000000000000
 	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee
-	github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392
+	github.com/mengelbart/rtc v0.0.0-20261227100408-902d0954ae79
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/interceptor v0.1.51
 	github.com/pion/rtcp v1.2.20

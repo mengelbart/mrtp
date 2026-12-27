@@ -59,7 +59,9 @@ type subscriber struct {
 	// failures counts the failed answers since the last accepted one.
 	failures int
 	// pacer is set once the first answer started the connection.
-	pacer   *pacer.Pacer
+	pacer *pacer.Pacer
+	// ccfb is set if the pacer relies on CCFB, fixed by the first answer.
+	ccfb    bool
 	cancel  context.CancelFunc
 	touched time.Time
 }
@@ -190,6 +192,8 @@ func (s *subscriber) handleAnswer(raw string) error {
 	a, err := parseSubscribeAnswer(raw, offered)
 	if err == nil && s.pacer == nil {
 		err = s.startLocked(a)
+	} else if err == nil && s.ccfb && !a.ccfb && slices.Contains(a.receiving, true) {
+		err = errors.New("subscribe answer drops CCFB")
 	}
 	if err != nil {
 		s.failures++
@@ -204,7 +208,7 @@ func (s *subscriber) handleAnswer(raw string) error {
 	s.failures = 0
 	for i, d := range s.offeredDowns {
 		if d != nil && a.receiving[i] {
-			d.activate(s.pacer, a.rtx[i])
+			d.activate(s.pacer, a.rtx[i], s.ccfb)
 		}
 	}
 	s.offerLocked()
@@ -218,9 +222,15 @@ func (s *subscriber) startLocked(a subscribeAnswer) error {
 	log := s.client.log
 	ctrl := s.client.srv.cfg.Controller
 	opts := pacer.Options{Logger: log}
-	if a.transportCC {
+	switch {
+	case a.useCCFB():
+		s.ccfb = true
+		if ctrl != nil {
+			opts.ECN = s.client.srv.cfg.ECN
+		}
+	case a.transportCC:
 		opts.TransportCCExtensionID = outTransportCCID
-	} else {
+	default:
 		ctrl = nil
 	}
 	p := pacer.New(ctrl, s.conn.t.WriteRTP, opts)
