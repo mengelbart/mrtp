@@ -27,7 +27,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-// testRelay is a relay with a WebRTC server on loopback.
+// testRelay is a relay with a WebRTC server.
 type testRelay struct {
 	relay *relay.Relay
 	// url is the signaling WebSocket, origin the server's own web origin.
@@ -38,11 +38,22 @@ type testRelay struct {
 // if gcc is false.
 func newTestRelay(t *testing.T, gcc bool) *testRelay {
 	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return newTestRelayOn(t, conn, gcc)
+}
+
+// newTestRelayOn is newTestRelay with the media transport on conn.
+func newTestRelayOn(t *testing.T, conn net.PacketConn, gcc bool) *testRelay {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		log = slog.Default()
 	}
-	mux, err := transport.ListenMux("127.0.0.1:0", transport.MuxConfig{Logger: log})
+	mux, err := transport.NewMux(conn, transport.MuxConfig{Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,16 +107,22 @@ type testClient struct {
 
 func newTestClient(t *testing.T, r *testRelay, room, name string) *testClient {
 	t.Helper()
-	ws, err := websocket.Dial(r.url, "", r.origin)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var se pion.SettingEngine
 	se.SetIncludeLoopbackCandidate(true)
 	se.SetInterfaceFilter(func(name string) bool {
 		ifc, err := net.InterfaceByName(name)
 		return err == nil && ifc.Flags&net.FlagLoopback != 0
 	})
+	return newTestClientWith(t, r, room, name, se)
+}
+
+// newTestClientWith is newTestClient with the network settings of se.
+func newTestClientWith(t *testing.T, r *testRelay, room, name string, se pion.SettingEngine) *testClient {
+	t.Helper()
+	ws, err := websocket.Dial(r.url, "", r.origin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	se.SetNetworkTypes([]pion.NetworkType{pion.NetworkTypeUDP4})
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	m := &pion.MediaEngine{}
@@ -546,19 +563,25 @@ func TestJoinErrors(t *testing.T) {
 }
 
 func TestSimulcastSwitchUp(t *testing.T) {
-	t.Run("unpaced", func(t *testing.T) { testSimulcastSwitchUp(t, false) })
-	t.Run("gcc", func(t *testing.T) { testSimulcastSwitchUp(t, true) })
+	for _, tc := range []struct {
+		name string
+		gcc  bool
+	}{{"unpaced", false}, {"gcc", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRelay(t, tc.gcc)
+			rcv := startSimulcast(t, r, newTestClient(t, r, "room", "alice"), newTestClient(t, r, "room", "bob"))
+			waitFor(t, "switch to the highest layer", 20*time.Second, func() bool { return rcv.layer.Load() == 2 })
+		})
+	}
 }
 
-// testSimulcastSwitchUp checks that a subscriber starts on the lowest layer
-// and reaches the highest one.
-func testSimulcastSwitchUp(t *testing.T, gcc bool) {
+// startSimulcast publishes three simulcast layers from alice until the test
+// ends. It checks that bob starts on the lowest layer and returns what bob
+// receives.
+func startSimulcast(t *testing.T, r *testRelay, alice, bob *testClient) *received {
 	t.Helper()
-	r := newTestRelay(t, gcc)
-	alice := newTestClient(t, r, "room", "alice")
-	bob := newTestClient(t, r, "room", "bob")
 	done := make(chan struct{})
-	defer close(done)
+	t.Cleanup(func() { close(done) })
 	alice.publishVP8("cam", []string{"q", "h", "f"}, done)
 
 	name := relay.TrackName{Namespace: "room/alice", Name: "cam"}
@@ -566,7 +589,7 @@ func testSimulcastSwitchUp(t *testing.T, gcc bool) {
 	if got := r.relay.Track(name).Layers(); !slices.Equal(got, []string{"q", "h", "f"}) {
 		t.Errorf("layers %v", got)
 	}
-	var rcv received
+	rcv := &received{}
 	go rcv.read(awaitTrack(t, bob))
 	waitFor(t, "media at bob", 10*time.Second, func() bool { return rcv.count.Load() >= 30 })
 	if !rcv.firstKey.Load() {
@@ -575,5 +598,5 @@ func testSimulcastSwitchUp(t *testing.T, gcc bool) {
 	if l := rcv.layer.Load(); l != 0 {
 		t.Errorf("started on layer %d, want 0", l)
 	}
-	waitFor(t, "switch to the highest layer", 20*time.Second, func() bool { return rcv.layer.Load() == 2 })
+	return rcv
 }
