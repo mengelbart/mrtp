@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/mengelbart/cca v0.0.0-20261222161740-90316acbe220
 	github.com/mengelbart/mrtp v0.0.0-00010101000000-000000000000
+	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee
 	github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/interceptor v0.1.51
@@ -20,7 +21,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mengelbart/cca/pion/rtcpfb v0.0.0-20261222161740-90316acbe220 // indirect
 	github.com/mengelbart/moqtransport v0.5.0 // indirect
-	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee // indirect
 	github.com/mengelbart/qlog v0.1.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
