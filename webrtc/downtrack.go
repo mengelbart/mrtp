@@ -53,6 +53,8 @@ type downTrack struct {
 	// pacer is nil until the subscriber accepted the track.
 	pacer *pacer.Pacer
 	rtx   bool
+	// ccfb is set if pacer relies on CCFB for the track.
+	ccfb bool
 	// graph is the subscriber graph, nil until the track is accepted. cur is
 	// the cursor of its running graph.
 	graph *relay.Subscription
@@ -100,7 +102,7 @@ func (d *downTrack) activate(p *pacer.Pacer, rtx, ccfb bool) {
 		d.mu.Unlock()
 		return
 	}
-	d.pacer, d.rtx = p, rtx
+	d.pacer, d.rtx, d.ccfb = p, rtx, ccfb
 	if d.video && (rtx || !ccfb) {
 		cfg := nack.ResponderConfig{SSRC: d.ssrc}
 		if rtx {
@@ -157,6 +159,13 @@ func (d *downTrack) active() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.pacer != nil
+}
+
+// usesCCFB reports whether the track is accepted and its pacer relies on CCFB.
+func (d *downTrack) usesCCFB() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ccfb
 }
 
 // Negotiate implements mrtp.Sink. It accepts the codec the track was offered

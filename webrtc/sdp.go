@@ -155,9 +155,11 @@ func (m *publishMedia) rids() []string {
 }
 
 // ccfb reports whether the relay sends CCFB instead of transport-cc, which it
-// does if every section it receives offers it for all forwardable codecs.
+// does if every section it receives offers it for all forwardable codecs. If
+// all of them offer transport-cc too, it is preferred for video without RTX, see
+// subscribeAnswer.useCCFB.
 func (o *publishOffer) ccfb() bool {
-	found := false
+	found, transportCC, videoWithoutRTX := false, true, false
 	for _, m := range o.media {
 		if !m.sends() {
 			continue
@@ -166,10 +168,16 @@ func (o *publishOffer) ccfb() bool {
 			if !slices.Contains(pc.codec.Feedback, jsep.FeedbackCCFB) {
 				return false
 			}
+			if m.tcc == 0 || !slices.Contains(pc.codec.Feedback, jsep.FeedbackTransportCC) {
+				transportCC = false
+			}
+			if m.Kind == jsep.KindVideo && pc.rtx == nil {
+				videoWithoutRTX = true
+			}
 		}
 		found = true
 	}
-	return found
+	return found && (!videoWithoutRTX || !transportCC)
 }
 
 func parsePublishOffer(raw string) (*publishOffer, error) {
@@ -347,19 +355,23 @@ type subscribeAnswer struct {
 	role   transport.DTLSRole
 	// transportCC is set if the client accepted transport-cc feedback.
 	transportCC bool
-	// ccfb is set if the client accepted CCFB for all media it receives.
-	ccfb bool
-	// videoWithoutRTX is set if the client receives video without RTX.
-	videoWithoutRTX bool
-	// receiving and rtx are indexed like the m-sections.
-	receiving, rtx []bool
+	// video is set if the client receives video, videoWithoutRTX if it receives
+	// some without RTX.
+	video, videoWithoutRTX bool
+	// receiving, rtx and ccfb are indexed like the m-sections. ccfb is only set
+	// for sections the client receives.
+	receiving, rtx, ccfb []bool
 }
 
 // useCCFB reports whether the server relies on CCFB. Without RTX, a
 // retransmission has the SSRC and sequence number of the original, which CCFB
-// cannot tell apart, so transport-cc is preferred.
+// cannot tell apart, so transport-cc is preferred. It is also preferred without
+// video, since video added later may lack RTX.
 func (a subscribeAnswer) useCCFB() bool {
-	return a.ccfb && (!a.videoWithoutRTX || !a.transportCC)
+	if !slices.Contains(a.receiving, true) || !slices.Equal(a.receiving, a.ccfb) {
+		return false
+	}
+	return !a.transportCC || a.video && !a.videoWithoutRTX
 }
 
 func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error) {
@@ -374,7 +386,6 @@ func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error)
 	if a.role, err = jsep.CheckAnswer(offer, d); err != nil {
 		return a, fmt.Errorf("subscribe answer: %w", err)
 	}
-	ccfb := true
 	for i, s := range d.Sections {
 		receiving := !s.Rejected && s.Direction != jsep.DirectionInactive
 		a.receiving = append(a.receiving, receiving)
@@ -387,16 +398,13 @@ func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error)
 		if _, ok := s.HeaderExtensionID(jsep.ExtTransportCC); ok && receiving {
 			a.transportCC = true
 		}
-		if !receiving {
-			continue
-		}
-		if s.Kind == jsep.KindVideo && !rtx {
-			a.videoWithoutRTX = true
-		}
 		media, _ := s.Codec(offer.Media[i].Codecs[0].PayloadType)
-		ccfb = ccfb && slices.Contains(media.Feedback, jsep.FeedbackCCFB)
+		a.ccfb = append(a.ccfb, receiving && slices.Contains(media.Feedback, jsep.FeedbackCCFB))
+		if receiving && s.Kind == jsep.KindVideo {
+			a.video = true
+			a.videoWithoutRTX = a.videoWithoutRTX || !rtx
+		}
 	}
-	a.ccfb = ccfb && slices.Contains(a.receiving, true)
 	a.remote = d.Transport()
 	if len(a.remote.Fingerprints) == 0 {
 		return a, errors.New("subscribe answer has no media")

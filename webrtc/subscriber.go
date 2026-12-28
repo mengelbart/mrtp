@@ -61,7 +61,10 @@ type subscriber struct {
 	// pacer is set once the first answer started the connection.
 	pacer *pacer.Pacer
 	// ccfb is set if the pacer relies on CCFB, fixed by the first answer.
-	ccfb    bool
+	ccfb bool
+	// unpaced sends the tracks accepted without CCFB while the pacer relies on
+	// it. It is nil without ccfb.
+	unpaced *pacer.Pacer
 	cancel  context.CancelFunc
 	touched time.Time
 }
@@ -192,8 +195,8 @@ func (s *subscriber) handleAnswer(raw string) error {
 	a, err := parseSubscribeAnswer(raw, offered)
 	if err == nil && s.pacer == nil {
 		err = s.startLocked(a)
-	} else if err == nil && s.ccfb && !a.ccfb && slices.Contains(a.receiving, true) {
-		err = errors.New("subscribe answer drops CCFB")
+	} else if err == nil {
+		err = s.checkFeedbackLocked(a)
 	}
 	if err != nil {
 		s.failures++
@@ -207,11 +210,27 @@ func (s *subscriber) handleAnswer(raw string) error {
 	}
 	s.failures = 0
 	for i, d := range s.offeredDowns {
-		if d != nil && a.receiving[i] {
+		if d == nil || !a.receiving[i] {
+			continue
+		}
+		if s.ccfb && !a.ccfb[i] {
+			d.activate(s.unpaced, a.rtx[i], false)
+		} else {
 			d.activate(s.pacer, a.rtx[i], s.ccfb)
 		}
 	}
 	s.offerLocked()
+	return nil
+}
+
+// checkFeedbackLocked returns an error if a drops CCFB for a track that relies
+// on it.
+func (s *subscriber) checkFeedbackLocked(a subscribeAnswer) error {
+	for i, d := range s.offeredDowns {
+		if d != nil && a.receiving[i] && !a.ccfb[i] && d.usesCCFB() {
+			return errors.New("subscribe answer drops CCFB")
+		}
+	}
 	return nil
 }
 
@@ -223,11 +242,9 @@ func (s *subscriber) startLocked(a subscribeAnswer) error {
 	ctrl := s.client.srv.cfg.Controller
 	opts := pacer.Options{Logger: log}
 	switch {
-	case a.useCCFB():
+	case ctrl != nil && a.useCCFB():
 		s.ccfb = true
-		if ctrl != nil {
-			opts.ECN = s.client.srv.cfg.ECN
-		}
+		opts.ECN = s.client.srv.cfg.ECN
 	case a.transportCC:
 		opts.TransportCCExtensionID = outTransportCCID
 	default:
@@ -237,11 +254,16 @@ func (s *subscriber) startLocked(a subscribeAnswer) error {
 	s.pacer = p
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	go func() {
+	run := func(p *pacer.Pacer) {
 		if err := p.Run(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, transport.ErrClosed) {
 			log.Warn("pacer", "err", err)
 		}
-	}()
+	}
+	go run(p)
+	if s.ccfb {
+		s.unpaced = pacer.New(nil, s.conn.t.WriteRTP, pacer.Options{Logger: log})
+		go run(s.unpaced)
+	}
 	go s.run(ctx, p)
 	return nil
 }
@@ -295,7 +317,7 @@ func (s *subscriber) onRTCP(in transport.Packet) {
 		return
 	}
 	s.mu.Lock()
-	p := s.pacer
+	p, ccfb := s.pacer, s.ccfb
 	touch := in.Received.Sub(s.touched) >= touchInterval
 	if touch {
 		s.touched = in.Received
@@ -307,7 +329,7 @@ func (s *subscriber) onRTCP(in transport.Packet) {
 	if p == nil {
 		return
 	}
-	if err := p.HandleRTCP(pkts, in.Received); err != nil {
+	if err := p.HandleRTCP(selectedFeedback(pkts, ccfb), in.Received); err != nil {
 		s.client.log.Debug("feedback", "err", err)
 	}
 	downs := s.downs()
@@ -328,6 +350,26 @@ func (s *subscriber) onRTCP(in transport.Packet) {
 			}
 		}
 	}
+}
+
+// selectedFeedback returns pkts without the congestion control reports of the
+// format the pacer does not rely on.
+func selectedFeedback(pkts []rtcp.Packet, ccfb bool) []rtcp.Packet {
+	var out []rtcp.Packet
+	for _, pkt := range pkts {
+		switch pkt.(type) {
+		case *rtcp.CCFeedbackReport:
+			if !ccfb {
+				continue
+			}
+		case *rtcp.TransportLayerCC:
+			if ccfb {
+				continue
+			}
+		}
+		out = append(out, pkt)
+	}
+	return out
 }
 
 // run selects layers from the pacer's rate and probes until ctx is done.
@@ -389,9 +431,13 @@ func (s *subscriber) allocate(rate uint64, now time.Time) uint64 {
 	return 0
 }
 
-// probe sends padding for budget bytes and returns the rest.
+// probe sends padding for budget bytes and returns the rest. Only tracks whose
+// packets the pacer gets feedback for carry probes.
 func (s *subscriber) probe(budget float64) float64 {
 	for _, d := range s.downs() {
+		if s.ccfb && !d.usesCCFB() {
+			continue
+		}
 		for budget >= paddingSize {
 			n := d.probe()
 			if n == 0 {

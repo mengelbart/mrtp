@@ -68,19 +68,26 @@ func TestOfferFmtp(t *testing.T) {
 }
 
 // ccfbOffer returns a publish offer with an audio and a video section, whose
-// codecs have the given feedback besides transport-cc.
-func ccfbOffer(t *testing.T, audio, vp8, h264 []string) *publishOffer {
+// codecs have the given feedback besides transport-cc. The video codecs have
+// RTX if rtx is set.
+func ccfbOffer(t *testing.T, audio, vp8, h264 []string, rtx bool) *publishOffer {
 	t.Helper()
 	ext := []jsep.HeaderExtension{{ID: 3, URI: jsep.ExtTransportCC}, {ID: 4, URI: jsep.ExtMid}}
 	fb := func(extra []string) []string { return append([]string{jsep.FeedbackTransportCC}, extra...) }
+	video := []jsep.Codec{
+		{PayloadType: 96, Name: "VP8", ClockRate: 90000, Feedback: fb(vp8)},
+		{PayloadType: 102, Name: "H264", ClockRate: 90000, Feedback: fb(h264)},
+	}
+	if rtx {
+		video = append(video,
+			jsep.Codec{PayloadType: 97, Name: "rtx", ClockRate: 90000, Fmtp: "apt=96"},
+			jsep.Codec{PayloadType: 103, Name: "rtx", ClockRate: 90000, Fmtp: "apt=102"})
+	}
 	sdp, err := jsep.Offer(jsep.Local{Transport: testParameters, Media: []jsep.Media{
 		{Mid: "0", Kind: jsep.KindAudio, Direction: jsep.DirectionSendOnly, HeaderExtensions: ext, Codecs: []jsep.Codec{
 			{PayloadType: 111, Name: "opus", ClockRate: 48000, Channels: 2, Feedback: fb(audio)},
 		}},
-		{Mid: "1", Kind: jsep.KindVideo, Direction: jsep.DirectionSendOnly, HeaderExtensions: ext, Codecs: []jsep.Codec{
-			{PayloadType: 96, Name: "VP8", ClockRate: 90000, Feedback: fb(vp8)},
-			{PayloadType: 102, Name: "H264", ClockRate: 90000, Feedback: fb(h264)},
-		}},
+		{Mid: "1", Kind: jsep.KindVideo, Direction: jsep.DirectionSendOnly, HeaderExtensions: ext, Codecs: video},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -103,15 +110,16 @@ func TestPublishAnswerFeedback(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		audio, vp8, h264 []string
-		want             bool
+		rtx, want        bool
 	}{
-		{"all codecs", ccfb, ccfb, ccfb, true},
-		{"none", nil, nil, nil, false},
-		{"not all sections", nil, ccfb, ccfb, false},
-		{"not all codecs", ccfb, ccfb, nil, false},
+		{"all codecs", ccfb, ccfb, ccfb, true, true},
+		{"none", nil, nil, nil, true, false},
+		{"not all sections", nil, ccfb, ccfb, true, false},
+		{"not all codecs", ccfb, ccfb, nil, true, false},
+		{"without RTX", ccfb, ccfb, ccfb, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			answer, err := publishAnswer(ccfbOffer(t, tc.audio, tc.vp8, tc.h264), testParameters)
+			answer, err := publishAnswer(ccfbOffer(t, tc.audio, tc.vp8, tc.h264, tc.rtx), testParameters)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,6 +132,9 @@ func TestPublishAnswerFeedback(t *testing.T) {
 					t.Errorf("section %s: transport-cc extension %v", s.Mid, ok)
 				}
 				for _, c := range s.Codecs {
+					if c.Name == "rtx" {
+						continue
+					}
 					if got := slices.Contains(c.Feedback, jsep.FeedbackCCFB); got != tc.want {
 						t.Errorf("%s: CCFB %v, want %v", c.Name, got, tc.want)
 					}
@@ -194,5 +205,23 @@ func TestSubscribeAnswerFeedback(t *testing.T) {
 				t.Errorf("CCFB %v, transport-cc %v, want %v, %v", got.useCCFB(), got.transportCC, tc.wantCCFB, tc.wantCC)
 			}
 		})
+	}
+}
+
+func TestUseCCFB(t *testing.T) {
+	yes, no := []bool{true}, []bool{false}
+	for _, tc := range []struct {
+		name string
+		a    subscribeAnswer
+		want bool
+	}{
+		{"audio with both formats", subscribeAnswer{transportCC: true, receiving: yes, ccfb: yes}, false},
+		{"audio with only CCFB", subscribeAnswer{receiving: yes, ccfb: yes}, true},
+		{"video with both formats", subscribeAnswer{transportCC: true, video: true, receiving: yes, ccfb: yes}, true},
+		{"nothing received", subscribeAnswer{receiving: no, ccfb: no}, false},
+	} {
+		if got := tc.a.useCCFB(); got != tc.want {
+			t.Errorf("%s: useCCFB = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
