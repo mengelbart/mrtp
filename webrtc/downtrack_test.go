@@ -161,7 +161,7 @@ func TestDownTrackSwitchesLayers(t *testing.T) {
 	sub := testSubscriber()
 	d := newDownTrack(sub, tr, vp8Info, outCodec{pt: 100, rtxPT: 101})
 	sent := &sentPackets{}
-	d.activate(startPacer(t, pacer.Options{}, sent), false)
+	d.activate(startPacer(t, pacer.Options{}, sent), false, false)
 	defer d.stop()
 
 	p.feed(t, rtpData(t, 96, 100, 1, 1000, vp8Key))
@@ -242,7 +242,7 @@ func TestDownTrackLateJoinerWaitsForNextGroup(t *testing.T) {
 	sub.joinAge = time.Millisecond
 	d := newDownTrack(sub, tr, vp8Info, outCodec{pt: 100, rtxPT: 101})
 	sent := &sentPackets{}
-	d.activate(startPacer(t, pacer.Options{}, sent), false)
+	d.activate(startPacer(t, pacer.Options{}, sent), false, false)
 	defer d.stop()
 
 	d.allocate(math.MaxUint64, time.Now())

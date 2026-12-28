@@ -6,7 +6,7 @@ require (
 	github.com/mengelbart/cca v0.0.0-20261222161740-90316acbe220
 	github.com/mengelbart/moqtransport v0.5.0
 	github.com/mengelbart/netsim v0.0.0-20261212115922-9e36af7e35ee
-	github.com/mengelbart/rtc v0.0.0-20261222162554-90882f2c4392
+	github.com/mengelbart/rtc v0.0.0-20261227100408-902d0954ae79
 	github.com/mengelbart/syncodec v0.0.0-20261205161837-d61d3feb6b9d
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6

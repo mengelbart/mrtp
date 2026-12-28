@@ -88,6 +88,7 @@ type webrtcFlags struct {
 	nat1to1  string
 	origins  string
 	loopback bool
+	ecn      bool
 }
 
 func (f *webrtcFlags) register(fs *flag.FlagSet) {
@@ -97,6 +98,7 @@ func (f *webrtcFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.nat1to1, "webrtc-nat1to1", "", "comma-separated IPs advertised instead of the host candidate addresses")
 	fs.StringVar(&f.origins, "webrtc-origins", "", "comma-separated web origins allowed besides the relay's own host, * allows any")
 	fs.BoolVar(&f.loopback, "webrtc-loopback", false, "advertise loopback host candidates")
+	fs.BoolVar(&f.ecn, "webrtc-ecn", false, "send ECN capable packets (ECT(0)) to congestion controlled WebRTC subscribers that report ECN with CCFB")
 }
 
 // serve starts the WebRTC server on r. A failure of the HTTP server cancels
@@ -128,10 +130,15 @@ func (f *webrtcFlags) serve(ctx context.Context, r *relay.Relay, cache pipeline.
 			origins = append(origins, s)
 		}
 	}
+	ecn := transport.ECNNotECT
+	if f.ecn {
+		ecn = transport.ECNECT0
+	}
 	ws, err := webrtc.NewServer(webrtc.Config{
 		Relay:       r,
 		Transport:   tcfg,
 		Controller:  ctrl,
+		ECN:         ecn,
 		Cache:       cache,
 		FrameFormat: format,
 		Origins:     origins,

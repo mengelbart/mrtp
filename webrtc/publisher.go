@@ -41,7 +41,8 @@ type publisher struct {
 
 	// mu guards the fields below and the layers of the tracks.
 	mu sync.Mutex
-	// fb records packets for transport-cc, nil if not negotiated.
+	// fb records packets for CCFB or transport-cc, nil if neither is
+	// negotiated.
 	fb      *feedback.Recorder
 	unknown map[uint32]bool
 	touched time.Time
@@ -97,6 +98,12 @@ func newPublisher(c *client, o *publishOffer) (_ *publisher, err error) {
 	p := &publisher{client: c, unknown: map[uint32]bool{}}
 	var ext streams.Extensions
 	mids := map[uint32]string{}
+	if o.ccfb() {
+		p.fb, err = feedback.New(feedback.Config{Format: feedback.CCFB, SenderSSRC: serverSSRC})
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, m := range o.media {
 		if !m.sends() {
 			continue
@@ -442,8 +449,8 @@ func (t *track) Control(e mrtp.ControlEvent) error {
 	return nil
 }
 
-// run sends due transport-cc reports, NACKs and keyframe requests until the
-// transport closes, then ends the publication.
+// run sends due congestion control reports, NACKs and keyframe requests until
+// the transport closes, then ends the publication.
 func (p *publisher) run() {
 	tick := time.NewTicker(publisherTick)
 	defer tick.Stop()
@@ -465,14 +472,13 @@ func (p *publisher) run() {
 	}
 }
 
+// dueRTCP returns the marshaled RTCP packets to send at now, one per datagram.
 func (p *publisher) dueRTCP(now time.Time) [][]byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var groups [][]rtcp.Packet
+	var pkts []rtcp.Packet
 	if p.fb != nil {
-		if pkts := p.fb.Poll(now); len(pkts) > 0 {
-			groups = append(groups, pkts)
-		}
+		pkts = p.fb.Poll(now)
 	}
 	for _, t := range p.tracks {
 		for _, l := range t.layers {
@@ -481,19 +487,19 @@ func (p *publisher) dueRTCP(now time.Time) [][]byte {
 			}
 			if l.nack != nil {
 				if n := l.nack.Generate(now); n != nil {
-					groups = append(groups, []rtcp.Packet{n})
+					pkts = append(pkts, n)
 				}
 			}
 			if l.keyframes != nil {
 				if req := l.keyframes.Poll(now); req != nil {
-					groups = append(groups, []rtcp.Packet{req})
+					pkts = append(pkts, req)
 				}
 			}
 		}
 	}
-	out := make([][]byte, 0, len(groups))
-	for _, g := range groups {
-		if b, err := rtcp.Marshal(g); err == nil {
+	out := make([][]byte, 0, len(pkts))
+	for _, pkt := range pkts {
+		if b, err := pkt.Marshal(); err == nil {
 			out = append(out, b)
 		}
 	}

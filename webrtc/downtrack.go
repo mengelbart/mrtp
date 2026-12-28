@@ -53,6 +53,8 @@ type downTrack struct {
 	// pacer is nil until the subscriber accepted the track.
 	pacer *pacer.Pacer
 	rtx   bool
+	// ccfb is set if pacer relies on CCFB for the track.
+	ccfb bool
 	// graph is the subscriber graph, nil until the track is accepted. cur is
 	// the cursor of its running graph.
 	graph *relay.Subscription
@@ -64,7 +66,7 @@ type downTrack struct {
 	hasSrc bool
 	// lastRequest is when a keyframe was requested last.
 	lastRequest time.Time
-	// responder is nil for audio.
+	// responder is nil if NACKs are not answered.
 	responder *nack.Responder
 	rw        *rewrite.Rewriter
 	// upSince is when the budget started to fit a higher layer, zero while
@@ -92,15 +94,16 @@ func newDownTrack(s *subscriber, up upstream, t trackInfo, oc outCodec) *downTra
 }
 
 // activate starts forwarding through p once the subscriber accepted the
-// track.
-func (d *downTrack) activate(p *pacer.Pacer, rtx bool) {
+// track. With CCFB, NACKs are only answered over RTX, since feedback for a
+// retransmission with the original sequence number is ambiguous.
+func (d *downTrack) activate(p *pacer.Pacer, rtx, ccfb bool) {
 	d.mu.Lock()
 	if d.pacer != nil {
 		d.mu.Unlock()
 		return
 	}
-	d.pacer, d.rtx = p, rtx
-	if d.video {
+	d.pacer, d.rtx, d.ccfb = p, rtx, ccfb
+	if d.video && (rtx || !ccfb) {
 		cfg := nack.ResponderConfig{SSRC: d.ssrc}
 		if rtx {
 			cfg.RTX = &nack.RTX{SSRC: d.rtxSSRC, PayloadType: d.rtxPT}
@@ -156,6 +159,13 @@ func (d *downTrack) active() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.pacer != nil
+}
+
+// usesCCFB reports whether the track is accepted and its pacer relies on CCFB.
+func (d *downTrack) usesCCFB() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ccfb
 }
 
 // Negotiate implements mrtp.Sink. It accepts the codec the track was offered

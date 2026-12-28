@@ -50,6 +50,9 @@ type Config struct {
 	// Controller creates the congestion controller of each subscriber
 	// connection. Nil sends unpaced.
 	Controller rtpcc.NewControllerFunc
+	// ECN is the codepoint of RTP packets to subscribers that are paced by
+	// Controller and send CCFB. Zero sends packets that are not ECN capable.
+	ECN transport.ECN
 	// Cache bounds the RTP cache of each layer of a published track.
 	Cache pipeline.CacheConfig
 	// FrameFormat returns the frame format of a track another protocol

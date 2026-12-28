@@ -154,6 +154,32 @@ func (m *publishMedia) rids() []string {
 	return rids
 }
 
+// ccfb reports whether the relay sends CCFB instead of transport-cc, which it
+// does if every section it receives offers it for all forwardable codecs. If
+// all of them offer transport-cc too, it is preferred for video without RTX, see
+// subscribeAnswer.useCCFB.
+func (o *publishOffer) ccfb() bool {
+	found, transportCC, videoWithoutRTX := false, true, false
+	for _, m := range o.media {
+		if !m.sends() {
+			continue
+		}
+		for _, pc := range m.codecs {
+			if !slices.Contains(pc.codec.Feedback, jsep.FeedbackCCFB) {
+				return false
+			}
+			if m.tcc == 0 || !slices.Contains(pc.codec.Feedback, jsep.FeedbackTransportCC) {
+				transportCC = false
+			}
+			if m.Kind == jsep.KindVideo && pc.rtx == nil {
+				videoWithoutRTX = true
+			}
+		}
+		found = true
+	}
+	return found && (!videoWithoutRTX || !transportCC)
+}
+
 func parsePublishOffer(raw string) (*publishOffer, error) {
 	d, err := jsep.Parse(raw)
 	if err != nil {
@@ -223,9 +249,15 @@ func keyframeCodec(c jsep.Codec) keyframe.Codec {
 
 // publishAnswer writes the ICE-lite, DTLS passive answer receiving the
 // forwardable codecs of each sending section, with NACK and RTX for video, and
-// the first alternative of each simulcast layer.
+// the first alternative of each simulcast layer. It accepts either CCFB or
+// transport-cc.
 func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) {
 	l := jsep.Local{Transport: local}
+	ccfb := o.ccfb()
+	extensions := publishExtensions
+	if ccfb {
+		extensions = slices.DeleteFunc(slices.Clone(extensions), func(e jsep.HeaderExtension) bool { return e.URI == jsep.ExtTransportCC })
+	}
 	for _, m := range o.media {
 		if !m.sends() {
 			l.Media = append(l.Media, jsep.Media{Mid: m.Mid, Kind: m.Kind, Protocol: m.Protocol, Rejected: true})
@@ -236,13 +268,16 @@ func publishAnswer(o *publishOffer, local transport.Parameters) (string, error) 
 			Kind:             m.Kind,
 			Protocol:         m.Protocol,
 			Direction:        jsep.DirectionRecvOnly,
-			HeaderExtensions: jsep.MatchHeaderExtensions(m.HeaderExtensions, publishExtensions),
+			HeaderExtensions: jsep.MatchHeaderExtensions(m.HeaderExtensions, extensions),
+		}
+		if ccfb {
+			am.Feedback = []string{jsep.FeedbackCCFB}
 		}
 		for _, pc := range m.codecs {
 			c := *pc.codec
 			c.Feedback = nil
 			want := []string{jsep.FeedbackPLI, jsep.FeedbackFIR}
-			if m.tcc != 0 {
+			if !ccfb && m.tcc != 0 {
 				want = append(want, jsep.FeedbackTransportCC)
 			}
 			if m.Kind == jsep.KindVideo {
@@ -283,6 +318,7 @@ func subscribeMedia(mid string, d *downTrack) jsep.Media {
 	m := jsep.Media{
 		Mid:              mid,
 		Kind:             kind,
+		Feedback:         []string{jsep.FeedbackCCFB},
 		HeaderExtensions: []jsep.HeaderExtension{{ID: outTransportCCID, URI: jsep.ExtTransportCC}},
 	}
 	c := t.codec
@@ -319,8 +355,23 @@ type subscribeAnswer struct {
 	role   transport.DTLSRole
 	// transportCC is set if the client accepted transport-cc feedback.
 	transportCC bool
-	// receiving and rtx are indexed like the m-sections.
-	receiving, rtx []bool
+	// video is set if the client receives video, videoWithoutRTX if it receives
+	// some without RTX.
+	video, videoWithoutRTX bool
+	// receiving, rtx and ccfb are indexed like the m-sections. ccfb is only set
+	// for sections the client receives.
+	receiving, rtx, ccfb []bool
+}
+
+// useCCFB reports whether the server relies on CCFB. Without RTX, a
+// retransmission has the SSRC and sequence number of the original, which CCFB
+// cannot tell apart, so transport-cc is preferred. It is also preferred without
+// video, since video added later may lack RTX.
+func (a subscribeAnswer) useCCFB() bool {
+	if !slices.Contains(a.receiving, true) || !slices.Equal(a.receiving, a.ccfb) {
+		return false
+	}
+	return !a.transportCC || a.video && !a.videoWithoutRTX
 }
 
 func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error) {
@@ -346,6 +397,12 @@ func parseSubscribeAnswer(raw string, offer jsep.Local) (subscribeAnswer, error)
 		a.rtx = append(a.rtx, rtx)
 		if _, ok := s.HeaderExtensionID(jsep.ExtTransportCC); ok && receiving {
 			a.transportCC = true
+		}
+		media, _ := s.Codec(offer.Media[i].Codecs[0].PayloadType)
+		a.ccfb = append(a.ccfb, receiving && slices.Contains(media.Feedback, jsep.FeedbackCCFB))
+		if receiving && s.Kind == jsep.KindVideo {
+			a.video = true
+			a.videoWithoutRTX = a.videoWithoutRTX || !rtx
 		}
 	}
 	a.remote = d.Transport()
